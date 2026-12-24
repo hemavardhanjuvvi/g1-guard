@@ -1,0 +1,114 @@
+{
+ "Walking policy alone": {
+  "prevented": 0,
+  "n": 351,
+  "ci": [
+   0.0,
+   0.010454594894747479
+  ],
+  "caused": 0,
+  "n_safe": 449,
+  "fall_rate": 0.43875,
+  "head_all_falls": 5.695692386956094,
+  "p_vs_learned": 2.0637623133343743e-42
+ },
+ "Tilt alarm + rescue": {
+  "prevented": 57,
+  "n": 351,
+  "ci": [
+   0.12537565658544791,
+   0.20522082264359576
+  ],
+  "caused": 0,
+  "n_safe": 449,
+  "fall_rate": 0.3675,
+  "head_all_falls": 5.4988028011398375,
+  "p_vs_learned": 2.3538835344558568e-21
+ },
+ "Capture alarm + rescue": {
+  "prevented": 85,
+  "n": 351,
+  "ci": [
+   0.19826525906311668,
+   0.29047502198781744
+  ],
+  "caused": 0,
+  "n_safe": 449,
+  "fall_rate": 0.3325,
+  "head_all_falls": 5.392751065929448,
+  "p_vs_learned": 3.9882438658015513e-10
+ },
+ "Learned alarm + rescue": {
+  "prevented": 151,
+  "n": 351,
+  "ci": [
+   0.37776135776286907,
+   0.48382505940639037
+  ],
+  "caused": 2,
+  "n_safe": 449,
+  "fall_rate": 0.2525,
+  "head_all_falls": 5.423211514428692,
+  "p_vs_learned": 1.0
+ },
+ "Learned + rescue, 100 ms delay": {
+  "prevented": 41,
+  "n": 351,
+  "ci": [
+   0.08514154697862826,
+   0.15511449587578827
+  ],
+  "caused": 7,
+  "n_safe": 449,
+  "fall_rate": 0.39625,
+  "head_all_falls": 5.476763900214244,
+  "p_vs_learned": 1.765851687929545e-30
+ },
+ "Learned + rescue, delay predicted": {
+  "prevented": 85,
+  "n": 351,
+  "ci": [
+   0.19826525906311668,
+   0.29047502198781744
+  ],
+  "caused": 2,
+  "n_safe": 449,
+  "fall_rate": 0.335,
+  "head_all_falls": 5.484204448560664,
+  "p_vs_learned": 5.202430003083186e-13
+ },
+ "Learned + rescue + crouch": {
+  "prevented": 131,
+  "n": 351,
+  "ci": [
+   0.32245551190493926,
+   0.4261419568355377
+  ],
+  "caused": 2,
+  "n_safe": 449,
+  "fall_rate": 0.2775,
+  "head_all_falls": 5.077387653271705,
+  "p_vs_learned": 1.9073486328125e-06
+ },
+ "Push known instantly + rescue": {
+  "prevented": 156,
+  "n": 351,
+  "ci": [
+   0.39169816349405095,
+   0.49813580741366076
+  ],
+  "caused": 2,
+  "n_safe": 449,
+  "fall_rate": 0.24625,
+  "head_all_falls": 5.554298690184835,
+  "p_vs_learned": 0.6353076420876663
+ },
+ "_crouch_paired": {
+  "n": 202,
+  "median_change": -0.3302948625820208,
+  "ci": [
+   -0.5016892965158171,
+   -0.17073858041696433
+  ]
+ }
+}

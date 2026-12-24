@@ -1,0 +1,181 @@
+# G1-Guard: design and first results
+
+## Question
+
+A learned walking policy gives no warning before it fails. Can a supervisor that sees only the
+robot's sensors (1) forecast a fall early, (2) keep false alarms at a chosen rate, and (3) use the
+warning to prevent the fall?
+
+## Why this project
+
+**Industry direction.** Google DeepMind's 2026 Gemini Robotics releases put safety benchmarks next to
+capability, including whether a robot recognises that a task is beyond it. Failure detection and recovery
+for learned policies is one of the busiest topics on arXiv this year.
+
+**Closest work, and what is different here.**
+
+| Work | Has | Lacks, relative to this project |
+|---|---|---|
+| [SafeFall](https://arxiv.org/abs/2511.18509) (G1, hardware) | Learned fall predictor, about 0.4 s lead | Statistical false-alarm guarantee; it softens the fall and does not prevent it |
+| [Standing Tall](https://arxiv.org/abs/2506.01141) (Digit, hardware) | Lead-time prediction, hand-off to a recovery controller | Statistical guarantee; covers standing, not walking |
+| [Safe-Stop](https://arxiv.org/abs/2609.02358) (G1) | Split-conformal calibration on a humanoid | Rescue of walking; it decides whether an emergency stop is feasible |
+| [Feldman et al.](https://arxiv.org/abs/2501.04823) (quadcopters) | Conformal warning system with a backup controller | Legged robots |
+| [Predictive Sampling](https://arxiv.org/abs/2212.00541) (MuJoCo MPC) | The planning method adapted here | A learned policy inside the rollouts, and a trigger |
+
+Neither conformal alarms nor humanoid fall prediction is new by itself. The contribution to defend is the
+combination: a per-trial false-alarm guarantee, tied to a rescue that keeps the *existing* policy in the
+loop, and a measurement of how much each 100 ms of warning is worth. This comparison comes from reading
+five papers, not from a systematic review. Do that review before claiming novelty to a lab.
+
+## Method
+
+**Trials.** The G1 walks under Unitree's pretrained policy with a random command, friction, trunk payload
+and sensor noise. A horizontal push of 10 to 70 N s hits the trunk at a random gait phase. About 45% of
+trials end in a fall (pelvis below 0.45 m, or tilt above 60 degrees).
+
+**Forecaster.** A small recurrent network reads the same 47 numbers the policy reads: gyro, gravity
+direction, command, joint state, last action and gait clock. It is trained to predict "falls within 2 s if
+nobody intervenes". It never sees base velocity, contact forces or the push.
+
+**Calibration.** The unit is a whole trial. For each calibration trial that did not fall, take the highest
+score it reached. The alarm threshold is the ceil((n+1)(1-a))-th smallest of those peaks. For a new safe
+trial from the same distribution, P(false alarm) <= a, for any forecaster and any finite n. This is an average
+over calibration sets, and it makes no promise about missed falls.
+
+**Rescue.** On an alarm, 32 candidates are simulated 0.8 s ahead, every 0.1 s. A candidate changes what the
+policy is *told* (velocity command, gait clock) and adds small biases to six leg joints. The policy runs inside
+every rollout, so candidates are natural variations on trained behaviour. The planner's model is
+deliberately wrong: it does not know the payload, the friction, or that a push is under way.
+
+## Results
+
+3,000 held-out trials for forecasting; 800 of those for the closed loop, with every arm facing the same
+trials. Thresholds are set for 5% false alarms. Brackets are 95% intervals.
+
+| Alarm signal | False alarms | Falls warned at least 0.3 s ahead | Median warning |
+|---|---|---|---|
+| **Learned forecaster** | 6.0% [4.9, 7.3] | **95%** | 0.44 s |
+| Capture point | 4.7% [3.7, 5.8] | 60% | 0.34 s |
+| Tilt | 5.2% [4.1, 6.4] | 47% | 0.28 s |
+| Tilt + rate | 4.9% [3.9, 6.0] | 31% | 0.24 s |
+
+| Closed loop | Falls prevented, of 351 | Falls caused, of 449 safe trials |
+|---|---|---|
+| Tilt alarm + rescue | 57 (16%) | 0 |
+| Capture-point alarm + rescue | 85 (24%) | 0 |
+| **Learned alarm + rescue** | **151 (43%) [38, 48]** | 2 |
+| Learned, 100 ms planning delay ignored | 41 (12%) | 7 |
+| Learned, 100 ms delay compensated | 85 (24%) [20, 29] | 2 |
+| Learned + protective crouch | 131 (37%) | 2 |
+| Push known instantly (reference) | 156 (44%) | 2 |
+
+What this supports:
+
+1. **Warning time turns into prevented falls.** The learned alarm prevents 2.6 times as many falls as the tilt check
+   and 1.8 times as many as the capture point (paired exact tests, p < 1e-9). It does about as well as being told of
+   the push the instant it lands, so with instant planning the alarm is no longer what limits the rescue.
+2. **Computation delay is the bottleneck.** The 43% figure assumes instant planning. With 100 ms of delay it is 24%
+   even when compensated. A plan takes 48 ms on a laptop (8 threads), so 24% is the number to quote for a system that
+   could run today. Ignoring the delay is worse than useless: 12%, and 7 falls caused.
+3. **The protective crouch is not worth it.** It lowers head impact speed by about 0.3 m/s out of 5.4, and loses 20
+   rescues by giving up too early. Reported as a negative result.
+4. **A fixed threshold fails when sensors degrade.** With 4x noise, false alarms rose to 9% (learned), 10%
+   (capture point) and 43% (tilt) against a 5% target. The next section addresses this.
+   The heavier payload and slippery floor did not raise false alarms.
+
+The planner samples at random, so these counts move by several percent between runs: two independent blocks of
+healthy-sensor trials gave 43% (351 falls) and 38% (221 falls).
+
+The learned forecaster's 6.0% is above 5%, but within what is expected: the guarantee holds on average over
+calibration sets, and this one had about 1,100 safe trials.
+
+## Keeping the guarantee when sensors degrade
+
+**Idea.** The robot can measure its own sensor noise without ground truth, because its signals over-determine its
+motion: gravity must rotate as the gyro says, and joint angles must integrate joint speeds. What does not add up is
+noise. The alarm threshold then follows that estimate. The forecaster and the rescue planner are unchanged.
+
+1. *Noise monitor.* Four channels (gravity, gyro, joint angle, joint speed), using only past samples. Two half-second
+   medians in a row, so that a push is not mistaken for a bad sensor.
+2. *Threshold shift.* On separate safe trials with random sensor faults, find the 95th percentile of peak score among
+   trials with similar noise. Subtract it from the live score.
+3. *Calibration.* Split conformal on six conditions, 1,500 new trials each, keeping the **largest** of the six
+   thresholds. This gives P(false alarm) <= 5% in *each* of the six conditions, not only averaged over them.
+4. *Trust flag.* If noise exceeds anything calibrated, or a sensor drops out, the alarm keeps running but reports that
+   the guarantee no longer applies.
+
+**Results.** 2,000 fresh trials per condition. "Warned" is the share of falls whose first alarm came after the push and
+at least 0.3 s before the fall. "Stricter" is the obvious alternative: one fixed threshold raised until all six
+calibrated conditions pass.
+
+| Condition | False alarms: original | stricter | **adaptive** | Warned: original | stricter | **adaptive** |
+|---|---|---|---|---|---|---|
+| Healthy | 5.9% | 1.9% | 3.1% | 94% | 74% | 84% |
+| All sensors 2x noise | 6.2% | 2.4% | 3.3% | 88% | 68% | 80% |
+| All 4x | 8.3% | 3.2% | 2.5% | 61% | 50% | 47% |
+| IMU 4x | 8.8% | 3.7% | 4.7% | 63% | 51% | 57% |
+| Joint encoders 4x | 3.1% | 1.1% | 1.8% | 73% | 54% | 65% |
+| All 4x, starting mid-walk | 13.7% | 4.5% | 4.7% | 80% | 65% | 68% |
+| All 3x * | 4.4% | 2.0% | 2.4% | 64% | 50% | 55% |
+| Gyro 4x * | 5.7% | 2.0% | 3.0% | 71% | 56% | 63% |
+| All 3x, starting mid-walk * | 7.4% | 2.1% | 3.0% | 86% | 68% | 75% |
+| IMU off level by 4 degrees * | 3.2% | 1.3% | 1.7% | 60% | 46% | 51% |
+| All 6x * (flagged) | 73.1% | 50.9% | 33.8% | 39% | 51% | 51% |
+
+\* not used in calibration
+
+![False alarms and useful warnings under sensor faults](results/sensor_faults.png)
+
+- **The target holds** in all six calibrated conditions and in four of the five that were not calibrated. The highest
+  rate is 4.7%. The original threshold reached 13.7%.
+- **Adapting beats being stricter** in 9 of those 10 conditions (paired exact tests, p < 0.001). It is
+  slightly worse with all sensors at 4x (47% against 50%).
+- **It costs warnings.** With healthy sensors, 84% of falls are warned in time instead of 94%. Noise also destroys
+  information that no threshold can bring back.
+- **At 6x noise the guarantee fails** (34% false alarms), and the trust flag was raised in every safe trial.
+
+**Effect on rescue.** 500 trials each, instant planning:
+
+| | Falls prevented, healthy | Needless rescues, healthy | Falls prevented, 4x noise | Needless rescues, 4x noise |
+|---|---|---|---|---|
+| Original threshold | 85 of 221 | 10 of 279 | 35 of 259 | 21 of 241 (9%) |
+| Stricter threshold | 56 of 221 | 2 of 279 | 19 of 259 | 11 of 241 (5%) |
+| **Adaptive threshold** | 72 of 221 | 3 of 279 | 13 of 259 | 7 of 241 (3%) |
+
+**Which one to use.** A needless rescue is nearly harmless here: at most 2 falls caused in 241 noisy safe trials. So if
+the alarm only triggers this rescue, the original threshold prevents more falls, clearly so under noise
+(35 against 13, p < 0.001). The adaptive threshold is for alarms that are expensive when wrong: stopping the robot,
+calling a person, or any claim that needs a false-alarm rate to stand behind.
+
+**How it was developed.** A first version, a linear shift, met the target but wasted warnings by overshooting. It had
+been judged on a test set, so that set became development data, and the table above uses new trials generated after
+the final method was fixed.
+
+## Corrections
+
+An earlier version of this document reported 30% of falls prevented (13% with delay compensation) for the learned
+alarm. The supervisor did not call the alarm during the first second, so the forecaster's memory started cold and the
+alarm differed from the one evaluated offline. Now both agree step by step, and a test checks it. In the same pass the
+planner's random stream was made independent of the scenario's. All closed-loop numbers here are from after both fixes.
+
+## Limits
+
+- Sensor faults are Gaussian noise and one constant tilt error. A frozen sensor looks unusually *quiet*, which the
+  trust flag does not catch.
+- Simulation only, one robot, one walking policy, flat ground, single pushes to the trunk.
+- The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
+- Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
+- The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
+  worst during a fall.
+- The crouch pose and planner settings were tuned by hand on separate development seeds.
+
+## Next steps, in order
+
+1. **Beat the delay.** Train a fast network to imitate the planner, so that a rescue takes under 1 ms. The target
+   is to recover most of the gap between 24% and 43%. This is the strongest thesis-sized contribution here.
+2. **Get information back from noisy sensors.** Retrain the forecaster on noisy data and give it the noise estimate, so
+   that warnings, not only the false-alarm rate, survive degraded sensors.
+3. **Widen the test.** 29-joint G1 with arms, uneven ground, repeated pushes, a second walking policy.
+4. **Link to human balance.** Compare the planner's chosen foot placements with human reactive stepping. This
+   connects directly to the walking and foot-placement research, and few robotics groups could do it.
+5. **Hardware**, with a lab that has a G1. The forecaster needs only signals the robot already has.

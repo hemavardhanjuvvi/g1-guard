@@ -1,0 +1,139 @@
+"""Estimate sensor noise online, and move the alarm threshold with it.
+
+The robot never sees ground truth, but its signals over-determine its motion: the gravity direction must
+rotate as the gyro says, and joint angles must integrate joint speeds. What does not add up is noise.
+"""
+from __future__ import annotations
+
+from collections import deque
+
+import numpy as np
+
+from .calibration import START, conformal_threshold
+from .sim import CTRL_DT
+
+WINDOW = 25  # 0.5 s; the median ignores disturbances shorter than half of this
+CHANNELS = ("gravity", "gyro", "joint angle", "joint speed")
+
+
+def _residuals(a, b, c):
+    """Mean inconsistency per channel from three consecutive observations (oldest first), [..., 4]."""
+    w = [x[..., 0:3] / 0.25 for x in (a, b, c)]
+    v = [x[..., 21:33] / 0.05 for x in (a, b, c)]
+    g0, g1 = b[..., 3:6], c[..., 3:6]
+    grav = g1 - g0 + CTRL_DT * np.cross((w[1] + w[2]) / 2, (g0 + g1) / 2)   # body-frame gravity: g' = -w x g
+    gyro = w[0] - 2 * w[1] + w[2]
+    angle = c[..., 9:21] - b[..., 9:21] - CTRL_DT * (v[1] + v[2]) / 2
+    speed = v[0] - 2 * v[1] + v[2]
+    return np.stack([np.abs(r).mean(-1) for r in (grav[..., :2], gyro, angle, speed)], -1)
+
+
+def noise_level(obs):
+    """Log noise level per channel and step, using only the past. obs [N,T,47] -> [N,T,4]; NaN until known.
+
+    Two half-second medians in a row. A push shakes the sensors too; one median alone mistakes that for
+    noise and raises the threshold exactly when a warning is needed.
+    """
+    obs = np.asarray(obs, float)
+    z = np.full(obs.shape[:2] + (4,), np.nan, np.float32)
+    r = _residuals(obs[:, :-2], obs[:, 1:-1], obs[:, 2:])
+    z[:, WINDOW + 1:] = np.log(np.median(_windows(r), -1) + 1e-9)
+    return smooth(z)
+
+
+def _windows(x):
+    return np.lib.stride_tricks.sliding_window_view(x, WINDOW, axis=1)
+
+
+def smooth(z):
+    out, first = np.full_like(z, np.nan), 2 * WINDOW
+    out[:, first:] = np.median(_windows(z[:, WINDOW + 1:]), -1)
+    return out
+
+
+class NoiseMonitor:
+    """Streaming version of :func:`noise_level`."""
+
+    def __init__(self):
+        self.obs, self.res, self.levels = deque(maxlen=3), deque(maxlen=WINDOW), deque(maxlen=WINDOW)
+
+    def __call__(self, obs):
+        self.obs.append(np.array(obs, float))
+        if len(self.obs) == 3:
+            self.res.append(_residuals(*self.obs))
+        if len(self.res) == WINDOW:
+            self.levels.append(np.log(np.median(self.res, 0) + 1e-9))
+        return np.median(self.levels, 0) if len(self.levels) == WINDOW else np.full(4, np.nan)
+
+
+class ThresholdShift:
+    """How far to move the alarm threshold at a given noise level, read off trials with similar noise.
+
+    Any function would keep the false-alarm guarantee, because calibration happens afterwards. A good one
+    makes one calibrated threshold fit every noise level, which is what keeps warnings early.
+    """
+
+    def __init__(self, anchors, shifts, limit, width=0.2):
+        self.anchors, self.shifts = np.asarray(anchors, float), np.asarray(shifts, float)
+        self.limit, self.width = np.asarray(limit, float), width   # limit: noisiest level in calibration
+
+    def __call__(self, z):
+        z = np.where(np.isnan(z), self.anchors[0], z)
+        d2 = (z ** 2).sum(-1, keepdims=True) - 2 * z @ self.anchors.T + (self.anchors ** 2).sum(1)
+        w = np.exp(-(d2 - d2.min(-1, keepdims=True)) / (2 * self.width ** 2))
+        return w @ self.shifts / w.sum(-1)
+
+    def adjust(self, scores, z):
+        """Scores to compare with one constant threshold. Works on a batch or a single step."""
+        return np.asarray(scores) - self(z)
+
+    def in_range(self, z):
+        """False where the guarantee does not apply: noise above anything calibrated, or not known yet."""
+        return (np.asarray(z) <= self.limit).all(-1)
+
+
+def fit_shift(peaks, levels, limit, alpha=0.05, n_anchors=60, bandwidth=0.3):
+    """Local (1-alpha) quantile of peak score as a function of noise level.
+
+    ``peaks`` [n] and ``levels`` [n,4] (one noise level per trial) come from safe trials with constant noise.
+    """
+    anchors = [np.median(levels, 0)]                     # farthest-point cover of the levels seen
+    d2 = ((levels - anchors[0]) ** 2).sum(1)
+    while len(anchors) < n_anchors:
+        anchors.append(levels[d2.argmax()])
+        d2 = np.minimum(d2, ((levels - anchors[-1]) ** 2).sum(1))
+    order = np.argsort(peaks)
+    shifts = []
+    for a in anchors:
+        w = np.cumsum(np.exp(-((levels - a) ** 2).sum(1) / (2 * bandwidth ** 2))[order])
+        shifts.append(peaks[order][np.searchsorted(w, (1 - alpha) * w[-1])])
+    return ThresholdShift(anchors, shifts, limit)
+
+
+def worst_case_threshold(peaks_by_condition, alpha):
+    """Conformal threshold valid for *each* calibrated condition, not only on average over them.
+
+    The largest of the per-condition thresholds is at least the right one for whichever condition holds.
+    """
+    return max(conformal_threshold(p, alpha) for p in peaks_by_condition)
+
+
+class AdaptiveAlarm:
+    """The deployable alarm: forecaster, noise monitor, shifted threshold. Call once per control step.
+
+    ``trusted`` turns False when the false-alarm guarantee does not hold; the alarm itself keeps running.
+    """
+
+    def __init__(self, forecaster, shift: ThresholdShift, threshold: float):
+        self.forecaster, self.shift, self.threshold = forecaster, shift, threshold
+        self.monitor, self.trusted, self.last = NoiseMonitor(), False, None
+
+    def __call__(self, k, obs):
+        obs = np.array(obs, np.float32)
+        bad = ~np.isfinite(obs)
+        if bad.any():                    # dropout: hold the last good reading, or NaN would stick in the GRU
+            obs[bad] = 0.0 if self.last is None else self.last[bad]
+        self.last = obs
+        z = self.monitor(obs)
+        self.trusted = bool(self.shift.in_range(z)) and not bad.any()
+        return bool(self.shift.adjust(self.forecaster(obs), z) > self.threshold)
