@@ -25,11 +25,11 @@ class Result:
 
 
 def run_supervised(sim: G1Sim, alarm_fn, planner: RescuePlanner | None, brace=False,
-                   latency=0, predict=False, steps=330, on_step=None) -> Result:
+                   latency=0, predict=False, steps=330, on_step=None, replan=REPLAN) -> Result:
     """``alarm_fn(step, obs) -> bool``. ``latency`` delays each plan by that many steps;
-    ``predict`` makes the planner account for that delay."""
-    if not 0 <= latency <= REPLAN:
-        raise ValueError(f"latency must be 0..{REPLAN} steps: plans are computed one at a time")
+    ``predict`` makes the planner account for that delay. ``replan``: steps between plans."""
+    if not 0 <= latency <= replan:
+        raise ValueError(f"latency must be 0..{replan} steps: plans are computed one at a time")
     res, nominal = Result(), np.array(sim.sc.cmd, float)
     mode, plan, pending, calm, started, hopeless, q_brace = "walk", None, None, 0, -1, 0, None
     speed = 0.0
@@ -56,7 +56,7 @@ def run_supervised(sim: G1Sim, alarm_fn, planner: RescuePlanner | None, brace=Fa
         if mode == "rescue" and res.fall < 0:
             if pending and k >= pending[0]:      # adopt a finished plan before starting the next
                 plan, pending = pending[1], None
-            if (k - started) % REPLAN == 0:
+            if (k - started) % replan == 0:
                 new = planner.plan(sensed, nominal, sim.memory, sim.last_action, sim.t,
                                    None if plan is None else plan.params, latency if predict else 0)
                 hopeless = hopeless + 1 if new.survival_rate == 0 else 0

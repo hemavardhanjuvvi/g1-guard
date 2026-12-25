@@ -74,9 +74,9 @@ What this supports:
 1. **Warning time turns into prevented falls.** The learned alarm prevents 2.6 times as many falls as the tilt check
    and 1.8 times as many as the capture point (paired exact tests, p < 1e-9). It does about as well as being told of
    the push the instant it lands, so with instant planning the alarm is no longer what limits the rescue.
-2. **Computation delay is the bottleneck.** The 43% figure assumes instant planning. With 100 ms of delay it is 24%
-   even when compensated. A plan takes 48 ms on a laptop (8 threads), so 24% is the number to quote for a system that
-   could run today. Ignoring the delay is worse than useless: 12%, and 7 falls caused.
+2. **Computation delay is the bottleneck for a live planner.** The 43% figure assumes instant planning. With 100 ms of
+   delay it is 24% even when compensated. Ignoring the delay is worse: 12%, and 7 falls caused. The fast network in
+   the next section removes this delay and reaches 48%.
 3. **The protective crouch is not worth it.** It lowers head impact speed by about 0.3 m/s out of 5.4, and loses 20
    rescues by giving up too early. Reported as a negative result.
 4. **A fixed threshold fails when sensors degrade.** With 4x noise, false alarms rose to 9% (learned), 10%
@@ -88,6 +88,54 @@ healthy-sensor trials gave 43% (351 falls) and 38% (221 falls).
 
 The learned forecaster's 6.0% is above 5%, but within what is expected: the guarantee holds on average over
 calibration sets, and this one had about 1,100 safe trials.
+
+## Beating the delay: a network in place of the planner
+
+**Idea.** Plan offline, where time is free, and train a network to give the answer. It sees what the planner sees
+(sensed state, the walking policy's memory, gait phase) and returns the same ten plan parameters.
+
+1. *A stronger teacher.* Offline, the planner can afford 128 candidates in place of 32. On 300 training trials that alone
+   raised falls prevented from 53 to 76 of 131.
+2. *Learn from every candidate, not only the winner.* Several different steps can save the same fall, and their average
+   may save none. So a cost model first learns the simulated cost of all candidates. The network is then trained to
+   score well under that model while staying near the winner.
+3. *Let the network drive.* The first network's own mistakes lead to states the teacher never visited. In 2,000 more
+   trials the network acts and the teacher labels what it should have done. The final network trains on everything:
+   about 27,000 decisions and 3.4 million simulated costs.
+
+**Development trials** (new seeds, instant alarms as elsewhere):
+
+| Network | Falls prevented |
+|---|---|
+| Copying the winner only | 61 of 259 (24%) |
+| Cost model only | 92 of 259 (36%) |
+| Both | 104 of 259 (40%) |
+| Both, before corrections, larger set | 153 of 425 (36%) |
+| Both, after corrections (**final**) | 225 of 425 (53%) |
+
+**Test.** The network was fixed before this step. Same 800 trials as above:
+
+| Rescue, all with the learned alarm | Could run today? | Falls prevented, of 351 | Falls caused, of 449 |
+|---|---|---|---|
+| Planner, 100 ms delay compensated | yes | 85 (24%) [20, 29] | 2 |
+| **Fast network** | **yes** | **167 (48%) [42, 53]** | 1 |
+| Fast network, answer 20 ms late | yes | 143 (41%) [36, 46] | 1 |
+| Planner, instant | no | 151 (43%) [38, 48] | 2 |
+| Teacher (128 candidates), instant | no | 201 (57%) [52, 63] | 1 |
+
+- **It doubles what a real-time system can prevent** (paired exact test, p < 1e-16).
+- **It matches the instant planner.** 167 against 151 is not a significant difference (p = 0.09).
+- **Speed:** 0.5 ms per answer (99th percentile 1.8 ms) on one laptop core, against 340 ms for the 32-candidate planner on
+  the same core. It fits inside the 20 ms control step with the walking policy.
+- **Every step still counts.** One control step of extra delay costs 24 rescues (p = 0.003).
+- **There is room left.** The teacher prevents 34 more falls (p < 0.001), so more rounds of correction may still help.
+
+**Further checks**, 500 trials each. The network never saw degraded sensors in training:
+
+| Sensors | Fast network | Planner, instant |
+|---|---|---|
+| Healthy, other trials | 100 of 221 (45%) | 85 of 221 (38%), p = 0.05 |
+| 4x noise | 64 of 259 (25%) | 35 of 259 (14%), p < 0.001 |
 
 ## Keeping the guarantee when sensors degrade
 
@@ -144,7 +192,7 @@ calibrated conditions pass.
 
 **Which one to use.** A needless rescue is nearly harmless here: at most 2 falls caused in 241 noisy safe trials. So if
 the alarm only triggers this rescue, the original threshold prevents more falls, clearly so under noise
-(35 against 13, p < 0.001). The adaptive threshold is for alarms that are expensive when wrong: stopping the robot,
+(35 against 13, p < 0.001). These runs use the planner, not the fast network. The adaptive threshold is for alarms that are expensive when wrong: stopping the robot,
 calling a person, or any claim that needs a false-alarm rate to stand behind.
 
 **How it was developed.** A first version, a linear shift, met the target but wasted warnings by overshooting. It had
@@ -162,6 +210,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 - Sensor faults are Gaussian noise and one constant tilt error. A frozen sensor looks unusually *quiet*, which the
   trust flag does not catch.
+- The fast network copies a planner that knows only this simulator, and it was trained on pushes like those in the test.
+  It has no safety check of its own on an unfamiliar state.
 - Simulation only, one robot, one walking policy, flat ground, single pushes to the trunk.
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
@@ -171,8 +221,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **Beat the delay.** Train a fast network to imitate the planner, so that a rescue takes under 1 ms. The target
-   is to recover most of the gap between 24% and 43%. This is the strongest thesis-sized contribution here.
+1. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
+   whether the robot stays up.
 2. **Get information back from noisy sensors.** Retrain the forecaster on noisy data and give it the noise estimate, so
    that warnings, not only the false-alarm rate, survive degraded sensors.
 3. **Widen the test.** 29-joint G1 with arms, uneven ground, repeated pushes, a second walking policy.

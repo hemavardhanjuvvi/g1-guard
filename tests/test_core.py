@@ -218,3 +218,52 @@ def test_closed_loop_alarm_matches_open_loop():
     run_supervised(G1Sim(sc), alarm, None, steps=150)
     assert list(seen) == list(range(150))
     np.testing.assert_allclose(list(seen.values()), batch, atol=1e-4)
+
+
+def test_fast_rescue_ignores_heading_and_position():
+    from g1guard.fast_rescue import features
+    rng, sim = np.random.default_rng(0), walk(Scenario(1), 60)
+    q, v = sim.d.qpos.copy(), sim.d.qvel.copy()
+    turn = np.array([np.cos(0.6), 0, 0, np.sin(0.6)])                       # yaw by 1.2 rad
+    import mujoco
+    q2, v2 = q.copy(), v.copy()
+    q2[:2] = rng.normal(size=2)
+    mujoco.mju_mulQuat(q2[3:7], turn, q[3:7]); mujoco.mju_rotVecQuat(v2[:3], v[:3], turn)
+    a, b = (features(s, sim.cmd, sim.memory, sim.last_action, sim.t) for s in ((q, v), (q2, v2)))
+    np.testing.assert_allclose(a, b, atol=1e-5)
+    back = np.zeros(3); mujoco.mju_rotVecQuat(back, v[:3], q[3:7] * [1, -1, -1, -1])
+    np.testing.assert_allclose(a[48:51], back, atol=1e-5)                   # base velocity in the pelvis frame
+
+
+def test_untrained_fast_rescue_changes_nothing_and_stays_bounded():
+    from g1guard.fast_rescue import FastRescue, RescueNet
+    from g1guard.rescue import LIMIT
+    sim, net = walk(Scenario(1, cmd=(0.4, 0.1, -0.2)), 60), RescueNet()
+    args = sim.sense(), sim.cmd, sim.memory, sim.last_action, sim.t
+    np.testing.assert_allclose(FastRescue(net).plan(*args).params, [0.4, 0.1, -0.2] + [0] * 7, atol=1e-6)
+    torch.nn.init.constant_(net.net[-1].bias, 100.0)
+    np.testing.assert_allclose(FastRescue(net).plan(*args).params, LIMIT, atol=1e-6)
+
+
+def test_training_picks_a_good_answer_not_the_average():
+    """Two equally good answers with a bad middle: copying winners alone would land in the middle."""
+    from g1guard.fast_rescue import N_FEATURES, train
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(600, N_FEATURES)).astype(np.float32); X[:, 6:9] = 0
+    P = np.zeros((600, 32, 10), np.float32); P[:, :, 4] = rng.uniform(-0.6, 0.6, (600, 32))
+    J = 10 * np.abs(np.abs(P[:, :, 4]) - 0.4).astype(np.float32)
+    net = train(X, P, J, np.arange(600), steps=500, n_costs=2, log=lambda *_: None)
+    a = net(torch.from_numpy(X[:100])).detach().numpy()[:, 4]
+    assert np.median(np.abs(np.abs(a) - 0.4)) < 0.12
+
+
+def test_shipped_rescue_net_answers_within_a_control_step():
+    import time
+    from g1guard.fast_rescue import FastRescue
+    fast, sim = FastRescue.load(ASSETS.parent.parent / "results" / "rescue_net.pt"), walk(Scenario(1), 60)
+    ms = []
+    for _ in range(50):
+        t0 = time.perf_counter()
+        p = fast.plan(sim.sense(), sim.cmd, sim.memory, sim.last_action, sim.t)
+        ms.append(1e3 * (time.perf_counter() - t0))
+    assert np.isfinite(p.params).all() and np.median(ms) < 10

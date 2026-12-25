@@ -89,6 +89,7 @@ class RescuePlanner:
         cost = cost / self.steps + 10 * (1 - up_steps / self.steps)
         cost += 0.02 * (((P - base) / SIGMA) ** 2).mean(1)
         cost = np.where(np.isfinite(cost), cost, np.inf)
+        self.last = P, cost                         # kept as training data for the fast network
         best = int(np.argmin(cost))
         return Plan(P[best], bool(alive[best]), float(alive.mean()))
 

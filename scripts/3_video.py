@@ -14,10 +14,9 @@ W, H = 400, 400
 
 
 def film(seed, arm):
-    from g1guard.rescue import RescuePlanner
     from g1guard.sim import G1Sim, sample_scenario
     from g1guard.supervisor import run_supervised
-    kind, rescue, brace, lat, *predict = E2.ARMS[arm]
+    kind, rescue, brace, lat, *rest = (E2.ARMS | E2.FAST_ARMS)[arm]
     sc = sample_scenario(seed)
     sim = G1Sim(sc, E2._ctx["policy"])
     ren, cam = mujoco.Renderer(sim.m, H, W), mujoco.MjvCamera()
@@ -38,18 +37,18 @@ def film(seed, arm):
             dr.text((10, 32), "Fall forecast: rescuing", fill=(120, 220, 255), font=font)
         frames[k] = im
 
-    r = run_supervised(sim, E2.make_alarm(kind, sim, sc), RescuePlanner(E2._ctx["policy"], seed=[seed, 3]) if rescue else None,
-                       brace, lat, bool(predict), on_step=grab)
+    r = run_supervised(sim, E2.make_alarm(kind, sim, sc), E2.make_planner(arm, seed),
+                       brace, lat, bool(rest and rest[0]), on_step=grab)
     ren.close()
     return frames, r
 
 
 def main():
     E2.setup()
-    arms = json.loads((ROOT / "results" / "rescue.json").read_text())["arms"]
-    a, b = arms["Walking policy alone"], arms["Learned alarm + rescue"]
+    arms = json.loads((ROOT / "results" / "rescue_fast.json").read_text())["arms"]
+    a, b = arms["Walking policy alone"], arms["Fast network"]
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else next(int(s) for s in a if a[s]["fall"] >= 0 and b[s]["fall"] < 0)
-    (A, ra), (B, rb) = film(seed, "Walking policy alone"), film(seed, "Learned alarm + rescue")
+    (A, ra), (B, rb) = film(seed, "Walking policy alone"), film(seed, "Fast network")
     print(f"seed {seed}: alone fall={ra.fall}, guarded fall={rb.fall}, alarm={rb.alarm}")
     out, last = [], max(A)
     for k in sorted(B):

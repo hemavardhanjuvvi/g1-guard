@@ -103,6 +103,45 @@
   "head_all_falls": 5.554298690184835,
   "p_vs_learned": 0.6353076420876663
  },
+ "Fast network": {
+  "prevented": 167,
+  "n": 351,
+  "ci": [
+   0.4225099666010467,
+   0.5294688737696398
+  ],
+  "caused": 1,
+  "n_safe": 449,
+  "fall_rate": 0.23125,
+  "head_all_falls": 5.329693878856596,
+  "p_vs_learned": 0.08932073673118937
+ },
+ "Fast network, 20 ms late": {
+  "prevented": 143,
+  "n": 351,
+  "ci": [
+   0.35555313908924346,
+   0.46083741437112563
+  ],
+  "caused": 1,
+  "n_safe": 449,
+  "fall_rate": 0.26125,
+  "head_all_falls": 5.336367104311305,
+  "p_vs_learned": 0.5052364407669357
+ },
+ "Teacher, instant": {
+  "prevented": 201,
+  "n": 351,
+  "ci": [
+   0.5190422781724828,
+   0.6250208038798566
+  ],
+  "caused": 1,
+  "n_safe": 449,
+  "fall_rate": 0.18875,
+  "head_all_falls": 5.367028177036454,
+  "p_vs_learned": 2.2444496451277593e-10
+ },
  "_crouch_paired": {
   "n": 202,
   "median_change": -0.3302948625820208,

@@ -28,6 +28,13 @@ SENSOR_ARMS = {
     "Worst-case threshold + rescue": ("Worst case", True, False, 0),
     "Adaptive threshold + rescue": ("Adaptive", True, False, 0),
 }
+# Rescue by network instead of planning; needs results/rescue_net.pt from 7_fast_rescue.py.
+# Last entry: who plans. "net", or the planner with that many candidates (default 32).
+FAST_ARMS = {
+    "Fast network": ("Learned (GRU)", True, False, 0, False, "net"),
+    "Fast network, 20 ms late": ("Learned (GRU)", True, False, 1, False, "net"),
+    "Teacher, instant": ("Learned (GRU)", True, False, 0, False, 128),
+}
 _ctx = {}
 
 
@@ -69,18 +76,29 @@ def make_alarm(kind, sim, sc):
     return lambda k, o: f(o) > tau
 
 
-def trial(job):
+def make_planner(arm, seed):
+    from g1guard.fast_rescue import FastRescue
     from g1guard.rescue import RescuePlanner
+    _, rescue, _, _, *rest = (ARMS | SENSOR_ARMS | FAST_ARMS)[arm]
+    if not rescue:
+        return None
+    who = rest[1] if len(rest) > 1 else 32
+    if who == "net":
+        return FastRescue.load(ROOT / "results" / "rescue_net.pt")
+    return RescuePlanner(_ctx["policy"], who, seed=[seed, 3])   # stream 3: independent of the scenario
+
+
+def trial(job):
     from g1guard.sim import G1Sim, sample_scenario
     from g1guard.supervisor import run_supervised
     if not _ctx:
         setup()
     arm, seed, shift = job
-    kind, rescue, brace, lat, *predict = (ARMS | SENSOR_ARMS)[arm]
+    kind, _, brace, lat, *rest = (ARMS | SENSOR_ARMS | FAST_ARMS)[arm]
     sc = sample_scenario(seed, shift)
     sim = G1Sim(sc, _ctx["policy"])
-    planner = RescuePlanner(_ctx["policy"], seed=[seed, 3]) if rescue else None  # stream 3: independent of the scenario
-    r = run_supervised(sim, make_alarm(kind, sim, sc), planner, brace, lat, bool(predict))
+    planner = make_planner(arm, seed)
+    r = run_supervised(sim, make_alarm(kind, sim, sc), planner, brace, lat, bool(rest and rest[0]))
     if planner:
         planner.close()
     return arm, seed, asdict(r)

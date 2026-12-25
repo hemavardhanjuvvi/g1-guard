@@ -20,10 +20,13 @@ plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 10, "text.color"
                      "axes.spines.right": False, "axes.titlelocation": "left", "axes.titlesize": 11})
 
 
+REAL = ("Learned + rescue, delay predicted", "Fast network")   # arms that could run today
+
+
 def load():
     fc = json.loads((ROOT / "results/forecast.json").read_text())
     rs = json.loads((ROOT / "results/rescue.json").read_text())
-    extra = ROOT / "results/rescue_delay.json"
+    extra = ROOT / "results/rescue_fast.json"      # same trials, rescued by the fast network
     if extra.exists():
         for k, v in json.loads(extra.read_text())["arms"].items():
             rs["arms"].setdefault(k, v)
@@ -75,19 +78,22 @@ def main():
     ax[0].legend(frameon=False, loc="upper right"); ax[0].grid(axis="y", color=GRID, lw=1)
 
     # 2. Prevented falls
-    order = ["Tilt alarm + rescue", "Capture alarm + rescue", "Learned alarm + rescue", "Learned + rescue, 100 ms delay",
-             "Learned + rescue, delay predicted", "Learned + rescue + crouch", "Push known instantly + rescue"]
+    order = ["Tilt alarm + rescue", "Capture alarm + rescue", "Learned + rescue, delay predicted", "Fast network",
+             "Learned alarm + rescue", "Push known instantly + rescue", "Teacher, instant"]
     order = [a for a in order if a in st][::-1]
     for i, a in enumerate(order):
         r = st[a]; v = 100 * r["prevented"] / r["n"]; lo, hi = (100 * q for q in r["ci"])
-        ax[1].barh(i, v, height=0.55, color="#257de0")
+        ax[1].barh(i, v, height=0.55, color="#257de0" if a in REAL else "#b9bec6")
         ax[1].plot([lo, hi], [i, i], color=INK, lw=1)
         ax[1].text(hi + 1, i, f"{v:.0f}%", va="center", color=INK)
-    names = {"Learned + rescue, 100 ms delay": "Learned, 100 ms delay", "Learned + rescue, delay predicted": "Learned, delay compensated",
-             "Learned + rescue + crouch": "Learned, plus crouch", "Push known instantly + rescue": "Push known instantly"}
+    names = {"Learned + rescue, delay predicted": "Learned, 100 ms planner", "Fast network": "Learned, fast network",
+             "Learned alarm + rescue": "Learned, instant planner*", "Tilt alarm + rescue": "Tilt, instant planner*",
+             "Capture alarm + rescue": "Capture, instant planner*", "Push known instantly + rescue": "Push known, instant*",
+             "Teacher, instant": "Slow teacher, instant*"}
+
     ax[1].set_yticks(range(len(order)), [names.get(a, a.replace(" + rescue", "")) for a in order])
     ax[1].tick_params(axis="y", length=0, colors=INK)
-    ax[1].set(title="Falls prevented by the rescue planner", xlabel=f"Share of {st[order[0]]['n']} falls (%), line = 95% interval", xlim=(0, 62))
+    ax[1].set(title="Falls prevented (* = assumes zero planning time)", xlabel=f"Share of {st[order[0]]['n']} falls (%), line = 95% interval", xlim=(0, 72))
     ax[1].grid(axis="x", color=GRID, lw=1); ax[1].set_axisbelow(True)
 
     # 3. False alarms under shift

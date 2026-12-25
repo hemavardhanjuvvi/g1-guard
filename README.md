@@ -8,7 +8,8 @@ degrade), and searches simulated futures for a way to stay upright.
 
 ![Results on held-out trials](results/results.png)
 
-With instant planning, the learned alarm and rescue prevent 43% of falls; with a realistic 100 ms planning delay, 24%.
+The fast rescue network prevents 48% of falls and answers in 0.5 ms. The planner it learned from needs about 100 ms, and
+with that delay prevents 24%.
 
 Everything here is simulation (Unitree G1, 12 leg joints, MuJoCo). The question, method, results and
 limits are in [DESIGN.md](DESIGN.md).
@@ -24,6 +25,15 @@ python -m venv .venv
 .venv\Scripts\python scripts/4_figures.py
 .venv\Scripts\python scripts/3_video.py       # or add a trial seed
 ```
+
+For the fast rescue network (about 2.5 hours, mostly planning; the trained network is included):
+
+```
+.venv\Scripts\python scripts/7_fast_rescue.py --help     # the five steps, in order
+.venv\Scripts\python scripts/2_rescue.py --n 800 --out rescue_fast.json --arms "Walking policy alone" "Fast network" "Fast network, 20 ms late" "Teacher, instant"
+```
+
+`rescue_fast_healthy.json` and `rescue_fast_noisy.json` use the first two arms with the options in the table below.
 
 For the sensor-fault experiment:
 
@@ -52,6 +62,7 @@ Its closed-loop runs use `2_rescue.py` with `--n 500` and the arms "Walking poli
 | `g1guard/calibration.py` | Conformal threshold and metrics |
 | `g1guard/sensor_health.py` | Noise monitor, adaptive threshold, deployable alarm |
 | `g1guard/rescue.py` | Policy-in-the-loop predictive sampling, protective crouch |
+| `g1guard/fast_rescue.py` | Network that replaces the planner, and its training |
 | `g1guard/supervisor.py` | Closed loop: alarm, rescue, hand back |
 
 Robot model and pretrained policy: [unitreerobotics/unitree_rl_gym](https://github.com/unitreerobotics/unitree_rl_gym)
