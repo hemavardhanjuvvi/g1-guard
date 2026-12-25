@@ -123,7 +123,8 @@ calibration sets, and this one had about 1,100 safe trials.
 | Planner, instant | no | 151 (43%) [38, 48] | 2 |
 | Teacher (128 candidates), instant | no | 201 (57%) [52, 63] | 1 |
 
-- **It doubles what a real-time system can prevent** (paired exact test, p < 1e-16).
+- **It doubles what a real-time system can prevent** (paired exact test, p < 1e-16), for pushes at the time used in
+  training. For later pushes, see the next section.
 - **It matches the instant planner.** 167 against 151 is not a significant difference (p = 0.09).
 - **Speed:** 0.5 ms per answer (99th percentile 1.8 ms) on one laptop core, against 340 ms for the 32-candidate planner on
   the same core. It fits inside the 20 ms control step with the walking policy.
@@ -136,6 +137,53 @@ calibration sets, and this one had about 1,100 safe trials.
 |---|---|---|
 | Healthy, other trials | 100 of 221 (45%) | 85 of 221 (38%), p = 0.05 |
 | 4x noise | 64 of 259 (25%) | 35 of 259 (14%), p < 0.001 |
+
+## Repeated and late pushes: where it breaks
+
+Everything above uses one push, 2.5 to 3.3 s into the walk. Here nothing is retrained: 400 new walks per condition, push
+strengths as before (10 to 70 N s).
+
+![Survival under late, paired and repeated pushes](results/repeated.png)
+
+**One push, arriving later.**
+
+| Push arrives | Still up: policy alone | Fast network | Network told of the push | Falls prevented | ... if told |
+|---|---|---|---|---|---|
+| Usual time | 54% | 76% | 77% | 49% | 51% |
+| 2.5 s later | 53% | 68% | 78% | 31% | 54% |
+| 5 s later | 52% | 63% | 77% | 22% | 52% |
+| 10 s later | 53% | 62% | 78% | **19%** | 53% |
+
+**The rescue generalises; the forecaster does not.** Told of the push the instant it lands, the network is as good at any
+time. With the forecaster's alarm it loses more than half of its benefit (usual time against 10 s later, p < 1e-9).
+The forecaster was trained only on pushes at 2.5 to 3.3 s, and it has learned *when* to expect one: later in a walk its
+alarm comes later. **So the 48% above holds only for pushes at the time used in training.** The test set shared that
+timing, so it could not reveal this. The planner uses the same alarm and is affected too.
+
+**Two pushes.** Walks still up at the end:
+
+| Time between pushes | Policy alone | 100 ms planner | Fast network |
+|---|---|---|---|
+| 0.3 s | 32% | 37% | 46% |
+| 0.6 s | 30% | 35% | 43% |
+| 1 s | 30% | 36% | 46% |
+| 2 s | 32% | 40% | 49% |
+| 4 s | 32% | 39% | 51% |
+
+The network beats the planner at every gap (paired exact tests, p < 1e-5). Close pushes do combine: of walks where the
+network survives either push alone, 36% fall when both come within 0.6 s, against 13% at 4 s.
+
+**Six pushes, one every 2.5 s.** The network is still up after all six in 21 of 400 walks (5%), against 12 with the planner
+(p = 0.06) and 8 with the policy alone. It survives the first push 78% of the time and later ones about 60%.
+In a second set of 400 walks, being told of each push raised survival of all six from 6% to 20%. So the late alarm explains
+much of the loss, but not all.
+
+**False alarms over time are not a problem.** In 125 simulated minutes of walking without pushes (400 walks) there were no
+needless rescues and no falls.
+
+**A fix that did not work.** On development walks, restarting the forecaster's memory after each rescue changed nothing.
+Always reading a copy whose memory is about 2.5 s old helped late pushes by 4 to 5 points, but cost 4 points at the usual
+time and did not help pairs. The forecaster needs training on pushes at any time.
 
 ## Keeping the guarantee when sensors degrade
 
@@ -212,7 +260,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
   trust flag does not catch.
 - The fast network copies a planner that knows only this simulator, and it was trained on pushes like those in the test.
   It has no safety check of its own on an unfamiliar state.
-- Simulation only, one robot, one walking policy, flat ground, single pushes to the trunk.
+- Simulation only, one robot, one walking policy, flat ground, pushes to the trunk only.
+- The alarm is late for pushes that come later in a walk than in training (see above).
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
 - The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
@@ -221,11 +270,13 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
+1. **Retrain the forecaster on pushes at any time, and on several per walk**, then recalibrate it. The rescue network
+   already copes, so this alone could bring late pushes from 19% back towards 50%.
+2. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
    whether the robot stays up.
-2. **Get information back from noisy sensors.** Retrain the forecaster on noisy data and give it the noise estimate, so
+3. **Get information back from noisy sensors.** Retrain the forecaster on noisy data and give it the noise estimate, so
    that warnings, not only the false-alarm rate, survive degraded sensors.
-3. **Widen the test.** 29-joint G1 with arms, uneven ground, repeated pushes, a second walking policy.
-4. **Link to human balance.** Compare the planner's chosen foot placements with human reactive stepping. This
+4. **Widen the test.** 29-joint G1 with arms, uneven ground, a second walking policy.
+5. **Link to human balance.** Compare the planner's chosen foot placements with human reactive stepping. This
    connects directly to the walking and foot-placement research, and few robotics groups could do it.
-5. **Hardware**, with a lab that has a G1. The forecaster needs only signals the robot already has.
+6. **Hardware**, with a lab that has a G1. The forecaster needs only signals the robot already has.

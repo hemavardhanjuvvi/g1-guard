@@ -55,6 +55,7 @@ class Scenario:
     push_dir: float = 0.0        # rad, world frame
     push_impulse: float = 0.0    # N s
     push_duration: float = 0.1   # s
+    more_pushes: tuple = ()      # further pushes, each (time, direction, impulse, duration)
     friction: float = 1.0
     payload: float = 0.0         # kg added to the trunk
     payload_offset: tuple = (0.0, 0.0)  # m, horizontal shift of that payload
@@ -186,11 +187,14 @@ class G1Sim:
         action, self.memory = self.policy(obs, self.memory)
         self.last_action = action.astype(np.float32)
         self.d.ctrl[:] = action[0] * ACTION_SCALE + Q0 if override is None else override
-        f = self.sc.push_impulse / self.sc.push_duration
+        pushes = ((self.sc.push_time, self.sc.push_dir, self.sc.push_impulse, self.sc.push_duration), *self.sc.more_pushes)
         for i in range(DECIMATION):
             now = self.t + i * SIM_DT
-            on = self.sc.push_time <= now < self.sc.push_time + self.sc.push_duration
-            self.d.xfrc_applied[1, :2] = (f * np.cos(self.sc.push_dir), f * np.sin(self.sc.push_dir)) if on else 0
+            self.d.xfrc_applied[1, :2] = 0
+            for start, angle, impulse, duration in pushes:
+                if start <= now < start + duration:
+                    f = impulse / duration
+                    self.d.xfrc_applied[1, :2] += f * np.cos(angle), f * np.sin(angle)
             mujoco.mj_step(self.m, self.d)
         self.k += 1
 

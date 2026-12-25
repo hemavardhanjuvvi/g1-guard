@@ -33,6 +33,7 @@ SENSOR_ARMS = {
 FAST_ARMS = {
     "Fast network": ("Learned (GRU)", True, False, 0, False, "net"),
     "Fast network, 20 ms late": ("Learned (GRU)", True, False, 1, False, "net"),
+    "Fast network, push known": ("oracle", True, False, 0, False, "net"),
     "Teacher, instant": ("Learned (GRU)", True, False, 0, False, 128),
 }
 _ctx = {}
@@ -56,9 +57,9 @@ def make_alarm(kind, sim, sc):
     from g1guard.forecaster import OnlineForecaster
     if kind is None:
         return lambda k, o: False
-    if kind == "oracle":     # knows the exact moment a push lands; no real sensor does
-        k0 = int(sc.push_time / 0.02) + 1
-        return lambda k, o: k0 <= k < k0 + 50
+    if kind == "oracle":     # knows the exact moment each push lands; no real sensor does
+        starts = [int(t / 0.02) + 1 for t in (sc.push_time, *(p[0] for p in sc.more_pushes))]
+        return lambda k, o: any(k0 <= k < k0 + 50 for k0 in starts)
     tau = _ctx["tau"].get(kind, _ctx["tau"]["Learned (GRU)"])
     if kind == "Tilt":
         return lambda k, o: np.arccos(np.clip(-o[5], -1, 1)) > tau

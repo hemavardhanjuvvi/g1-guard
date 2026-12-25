@@ -11,6 +11,10 @@ degrade), and searches simulated futures for a way to stay upright.
 The fast rescue network prevents 48% of falls and answers in 0.5 ms. The planner it learned from needs about 100 ms, and
 with that delay prevents 24%.
 
+**Known weakness:** these figures are for pushes about 3 s into a walk, as in training. When the same push comes 10 s later,
+the network prevents 19% of falls, because the forecaster raises its alarm late. The rescue itself still works
+(53% when told of the push). See "Repeated and late pushes" in [DESIGN.md](DESIGN.md).
+
 Everything here is simulation (Unitree G1, 12 leg joints, MuJoCo). The question, method, results and
 limits are in [DESIGN.md](DESIGN.md).
 
@@ -34,6 +38,15 @@ For the fast rescue network (about 2.5 hours, mostly planning; the trained netwo
 ```
 
 `rescue_fast_healthy.json` and `rescue_fast_noisy.json` use the first two arms with the options in the table below.
+
+For repeated and late pushes (about an hour in total):
+
+```
+.venv\Scripts\python scripts/8_repeated_pushes.py pairs
+.venv\Scripts\python scripts/8_repeated_pushes.py endurance
+.venv\Scripts\python scripts/8_repeated_pushes.py timing
+.venv\Scripts\python scripts/9_repeated_figure.py
+```
 
 For the sensor-fault experiment:
 

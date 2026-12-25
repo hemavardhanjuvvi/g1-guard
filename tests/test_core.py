@@ -267,3 +267,20 @@ def test_shipped_rescue_net_answers_within_a_control_step():
         p = fast.plan(sim.sense(), sim.cmd, sim.memory, sim.last_action, sim.t)
         ms.append(1e3 * (time.perf_counter() - t0))
     assert np.isfinite(p.params).all() and np.median(ms) < 10
+
+
+def test_repeated_pushes():
+    from dataclasses import replace
+    one = Scenario(0, push_impulse=20.0, push_time=2.0)
+    two = replace(one, more_pushes=((3.0, np.pi, 30.0, 0.1),))
+    def forces(sc):
+        sim, out = G1Sim(sc), []
+        for _ in range(170):
+            sim.step(sim.observe(sim.sense())); out.append(sim.d.xfrc_applied[1, 0])
+        return np.array(out), sim.d.qpos.copy()
+    (f1, q1), (f2, q2) = forces(one), forces(two)
+    np.testing.assert_array_equal(f1[:149], f2[:149])                  # identical until the second push
+    assert f1[102] == pytest.approx(200) and f1[152] == 0 and f2[152] == pytest.approx(-300)
+    assert not np.allclose(q1, q2)
+    split = replace(one, push_impulse=10.0, more_pushes=((2.0, 0.0, 10.0, 0.1),))   # overlapping pushes add up
+    np.testing.assert_allclose(forces(split)[1], q1, atol=1e-6)
