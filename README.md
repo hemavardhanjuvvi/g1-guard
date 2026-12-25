@@ -19,7 +19,14 @@ there, and between 43% and 48% at every time tested.
 needs healthy sensors. At 4 times the normal sensor noise it sounds in almost every walk. See "An alarm for any time" in
 [DESIGN.md](DESIGN.md).
 
-**A third alarm fixes the false alarms, at a price.** Trained on noisy sensors and on short, long, high and low pushes, it gives
+**Best so far: switch alarms when the sensors get noisy.** The robot measures its own sensor noise, uses the any-time alarm while
+the sensors are healthy and alarms trained on noisy sensors otherwise. False alarms stay at 2.8% to 4.9% of safe walks from normal
+to 4 times the normal noise. It prevents 42% of falls with healthy sensors (original 26% on the same walks) and 25% at 4 times the
+noise, no more than the original (24%), which gives false alarms in 14% there. Very short pushes, high pushes and noise that starts
+suddenly still cause false alarms in 36% to 67% of safe walks. See "Switching alarms when the sensors get noisy" in
+[DESIGN.md](DESIGN.md).
+
+**The most cautious alarm** holds in those cases too. Trained on noisy sensors and on short, long, high and low pushes, it gives
 false alarms in 0.4% to 4.3% of safe walks in every condition tested. But it warns later: with usual pushes it prevents 25% of
 falls where the any-time alarm prevents 45%, and with noisy sensors it does no better than the original (16% against 19%). Use it
 when a false alarm is costly. See "One alarm for noisy sensors and varied pushes" in [DESIGN.md](DESIGN.md).
@@ -74,6 +81,14 @@ For the alarm trained on noisy sensors and varied pushes (the trained alarm is i
 .venv\Scripts\python scripts/10_anytime_data.py --set robust
 .venv\Scripts\python scripts/11a_train_anytime.py --set robust
 .venv\Scripts\python scripts/13_robust_test.py --analyse    # reprints the stored test
+```
+
+For the alarm that switches with the sensor noise (needs the walks and networks above; the finished alarm is included):
+
+```
+.venv\Scripts\python scripts/10_anytime_data.py --set mild
+.venv\Scripts\python scripts/14_noise_threshold.py             # designs compared; --gates: where to switch; --freeze: writes the alarm
+.venv\Scripts\python scripts/15_switch_test.py --analyse       # reprints the stored test
 ```
 
 For the sensor-fault experiment:
