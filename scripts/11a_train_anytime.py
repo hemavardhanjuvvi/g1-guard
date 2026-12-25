@@ -2,17 +2,16 @@
 
     python scripts/11a_train_anytime.py          # needs results/cache/anytime_*.npz from 10_anytime_data.py
 
-Writes results/forecaster_anytime.pt and results/anytime.json. Trained variants are kept in results/cache/trainer/
-and are not trained again. train = fit, val = early stopping and choice of variant, calib = threshold only, dev = report.
+Writes results/forecaster_anytime.pt and results/anytime.json. Trained variants are kept in results/cache/trainer/ and
+are only trained again if the data is newer. One process, about 1 GB: the walks are mapped from disk, never loaded whole.
+train = fit, val = early stopping and choice of variant, calib = threshold only, dev = report.
 """
 import argparse
 import importlib
 import json
-import os
 import sys
 import time
 import zipfile
-from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
@@ -29,32 +28,27 @@ CACHE, WORK = ROOT / "results" / "cache", ROOT / "results" / "cache" / "trainer"
 ALPHA, BINS = 0.05, (1.5, 3.5, 6.0, 9.0, 13.2)
 ALPHAS = np.arange(0.02, 0.101, 0.01)    # variants are compared over a range of false-alarm rates, not at one noisy threshold
 
-# labels "window": falls within 2 s, as in 1_forecast.py. "push": positive only from the push that caused the fall.
-# focus: extra loss weight in the first 0.5 s after each push. crop: share of walks whose memory starts at a random moment.
+# labels "push": positive only from the push that caused the fall; before it, 0, or no label if an earlier push landed less than 2 s before.
+# labels "window": falls within 2 s, as in 1_forecast.py. About two thirds of those steps lie before the push, which rewards guessing when
+# a push is due. val has the same push times and cannot penalise that, so these are trained for comparison and never chosen.
+# focus: loss weight in the first 0.5 s after each push.
 VARIANTS = {
+    "fine-tune, push labels, focus": dict(labels="push", focus=4.0, init="old", lr=1e-3),
+    "scratch, push labels, focus": dict(labels="push", focus=4.0),
     "fine-tune, window labels": dict(labels="window", init="old", lr=1e-3),
     "scratch, window labels": dict(labels="window"),
-    "scratch, push labels": dict(labels="push"),
-    "push labels + focus": dict(labels="push", focus=4.0),
-    "push labels + focus + crop": dict(labels="push", focus=4.0, crop=0.5),
 }
 
 
 # --- Data ---
 
-def stored_array(path, name):
-    """Map one array of an uncompressed .npz without reading it into memory."""
-    with zipfile.ZipFile(path) as z:
-        info = z.getinfo(name + ".npy")
-    assert info.compress_type == zipfile.ZIP_STORED
-    with open(path, "rb") as f:
-        f.seek(info.header_offset + 26)
-        a, b = np.frombuffer(f.read(4), "<u2")
-        f.seek(info.header_offset + 30 + int(a) + int(b))
-        version = np.lib.format.read_magic(f)
-        read = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
-        shape, fortran, dtype = read(f)
-        return np.memmap(path, dtype, "r", f.tell(), shape, "F" if fortran else "C")
+def mapped_obs(path):
+    """The observations as a memory map, from a copy extracted once: arrays inside an .npz cannot be mapped."""
+    out = WORK / path.stem
+    if not (out / "obs.npy").exists() or (out / "obs.npy").stat().st_mtime < path.stat().st_mtime:
+        with zipfile.ZipFile(path) as z:
+            z.extract("obs.npy", out)
+    return np.load(out / "obs.npy", mmap_mode="r")
 
 
 def load(split):
@@ -62,7 +56,7 @@ def load(split):
     path = CACHE / f"anytime_{split}.npz"
     with np.load(path) as z:
         d = {k: z[k] for k in ("valid", "fall", "steps", "last_push")} | {"seed0": int(z["seed0"])}
-    d["obs"] = stored_array(path, "obs")
+    d["obs"] = mapped_obs(path)
     d["end"] = np.where(d["fall"] >= 0, d["fall"], d["steps"])
     kind, d["pushes"] = E10.SPLITS[split][2], []
     for i, end in enumerate(d["end"]):
@@ -97,7 +91,7 @@ def targets(d, labels="window", focus=1.0):
 
 # --- Training ---
 
-def fit(d, val, labels="window", init=None, lr=4e-3, focus=1.0, crop=0.0, epochs=14, seed=0, batch=64, log=print):
+def fit(d, val, labels="window", init=None, lr=4e-3, focus=1.0, epochs=14, seed=0, batch=64, log=print):
     torch.manual_seed(seed)
     r, net = np.random.default_rng([seed, 11]), F.GRUForecaster()
     y, w = targets(d, labels, focus)
@@ -118,12 +112,9 @@ def fit(d, val, labels="window", init=None, lr=4e-3, focus=1.0, crop=0.0, epochs
         order = order[np.sort(r.permutation(len(y))[:n * batch])]            # leave out a random remainder
         for b in r.permutation(n):
             idx = np.sort(order[b * batch:(b + 1) * batch])
-            s = np.where(r.random(batch) < crop, r.integers(0, np.maximum(1, d["end"][idx] - 100)), 0)
-            L = int((d["end"][idx] - s).max())
-            at = np.minimum(s[:, None] + np.arange(L), y.shape[1] - 1)
-            x = torch.from_numpy(np.stack([d["obs"][i][a] for i, a in zip(idx, at)]).astype(np.float32))
-            m = np.take_along_axis(w[idx], at, 1) * ((s == 0)[:, None] | (np.arange(L) >= C.START))
-            m, target = torch.from_numpy(m.astype(np.float32)), torch.from_numpy(np.take_along_axis(y[idx], at, 1))
+            L = int(d["end"][idx].max())
+            x = torch.from_numpy(np.stack([d["obs"][i][:L] for i in idx]).astype(np.float32))
+            target, m = torch.from_numpy(y[idx, :L]), torch.from_numpy(w[idx, :L])
             loss = (bce(net(x)[0], target) * m).sum() / m.sum()
             opt.zero_grad(); loss.backward()
             nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -181,7 +172,7 @@ def val_metrics(s, d):
         t, warned, whole, _ = delays(s, d, C.conformal_threshold(peaks, a), True)
         rows.append((np.minimum(t, whole).mean(), warned.mean(), np.median(t)))
     m = np.mean(rows, 0)
-    return {"delay": float(m[0]), "warned": float(m[1]), "median_delay": float(m[2])}
+    return {"delay": float(m[0]), "warned": float(m[1]), "median_delay": float(m[2]), "threshold_val": C.conformal_threshold(peaks, ALPHA)}
 
 
 def report(s, d, tau, after_push_only=False):
@@ -191,7 +182,7 @@ def report(s, d, tau, after_push_only=False):
         alarm = C.first_alarm(after_last_push(s, d)[0], tau) >= 0
         safe = (d["fall"] < 0) & (d["last"] >= 0) & (d["start"] <= d["last"])
     t, warned, _, ok = delays(s, d, tau, after_push_only)
-    when = d["last_push"]
+    when = np.where(d["last"] < 0, -1, (d["last"] - 1) * 0.02)     # last push that landed
     out = {}
     for name, lo, hi in [("all", -9, 99)] + [(f"{a}-{b}", a, b) for a, b in zip(BINS, BINS[1:])]:
         at = (when >= lo) & (when <= hi if hi == BINS[-1] else when < hi)
@@ -218,24 +209,20 @@ def saved(name, seed):
     return WORK / (name.replace(", ", "_").replace(" + ", "_").replace(" ", "-") + f"_s{seed}.pt")
 
 
-def job(args):
-    """Train one variant on one core. A small recurrent network gains little from more cores, so variants run side by side."""
-    name, seed, epochs = args
-    torch.set_num_threads(1)
-    torch.set_flush_denormal(True)
-    t0, val = time.time(), load("val")
-    net = fit(load("train"), val, seed=seed, epochs=epochs, log=lambda x, **k: print(f"{name}, seed {seed}:{x}", **k), **VARIANTS[name])
-    m = val_metrics(scores(net, val), val) | {"train_s": time.time() - t0}
-    saved(name, seed).with_suffix(".json").write_text(json.dumps(m))
-    torch.save(net.state_dict(), saved(name, seed))
-
-
-def train_missing(runs, a):
-    todo = [(name, seed, a.epochs) for name, seed in runs if not saved(name, seed).exists()]
-    if todo:
-        with Pool(min(a.workers, len(todo))) as pool:
-            pool.map(job, todo, chunksize=1)
-    return {(name, seed): json.loads(saved(name, seed).with_suffix(".json").read_text()) for name, seed in runs}
+def train_missing(runs, epochs):
+    """Train what is missing or older than the data, one network at a time. Returns the val metrics of each run."""
+    out, made = {}, max((CACHE / f"anytime_{k}.npz").stat().st_mtime for k in ("train", "val"))
+    for name, seed in runs:
+        path = saved(name, seed)
+        if not path.exists() or path.stat().st_mtime < made:
+            print(f"{name}, seed {seed}", flush=True)
+            t0, val = time.time(), load("val")
+            net = fit(load("train"), val, seed=seed, epochs=epochs, **VARIANTS[name])
+            m = val_metrics(scores(net, val), val) | {"train_s": time.time() - t0}
+            path.with_suffix(".json").write_text(json.dumps(m))
+            torch.save(net.state_dict(), path)
+        out[name, seed] = json.loads(path.with_suffix(".json").read_text())
+    return out
 
 
 def network(path):
@@ -246,24 +233,23 @@ def network(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--workers", type=int, default=4, help="variants trained at the same time, one core each")
+    ap.add_argument("--threads", type=int, default=2, help="more did not train faster")
     ap.add_argument("--epochs", type=int, default=14)
-    ap.add_argument("--seeds", type=int, default=3, help="seeds for the best two variants")
+    ap.add_argument("--seeds", type=int, default=3, help="seeds for the best variant")
     a = ap.parse_args()
-    torch.set_num_threads(4)
+    torch.set_num_threads(a.threads)
+    torch.set_flush_denormal(True)
     WORK.mkdir(parents=True, exist_ok=True)
-    os.environ["OMP_NUM_THREADS"] = "1"      # for the workers
     val, old = load("val"), network(ROOT / "results" / "forecaster.pt")
     tau_old = json.loads((ROOT / "results" / "forecast.json").read_text())["methods"]["Learned (GRU)"]["0.05"]["threshold"]
 
-    runs = train_missing([(name, 0) for name in VARIANTS], a)
-    best = sorted(VARIANTS, key=lambda k: runs[k, 0]["delay"])[:2]
-    runs |= train_missing([(name, seed) for name in best for seed in range(1, a.seeds)], a)
+    runs = train_missing([(name, 0) for name in VARIANTS], a.epochs)
+    name = min((k for k in VARIANTS if "push" in k), key=lambda k: runs[k, 0]["delay"])
+    runs |= train_missing([(name, seed) for seed in range(1, a.seeds)], a.epochs)
     table = {"old forecaster": [val_metrics(scores(old, val), val)]} | {k: [m for (n, _), m in runs.items() if n == k] for k in VARIANTS}
     print("val, averaged over false-alarm rates of 2 to 10%")
     for k, ms in table.items():
         print(f"   {k:28s}", "  |  ".join(f"delay {m['delay']:.3f}  warned {m['warned']:.3f}  median {m['median_delay']:.3f}" for m in ms))
-    name = min(best, key=lambda k: np.mean([m["delay"] for m in table[k]]))
     seed = int(np.argmin([m["delay"] for m in table[name]]))
     net = network(saved(name, seed))
     print(f"chosen on val: {name}, seed {seed}")
