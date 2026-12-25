@@ -143,10 +143,14 @@ class SwitchAlarm:
     """Two alarms and a noise monitor. While every channel measures below ``gate``, the quick alarm decides; otherwise, and
     until the noise is known, the average of the alarms trained on noisy sensors, with a threshold that follows the noise.
 
+    The monitor needs about half a second to notice new noise, long enough for a false alarm. ``sudden`` (optional) limits the
+    contradiction between the sensors in the current step alone, per channel; above it the quick alarm is ignored at once.
+
     Each alarm has its own offset, so that one threshold suits both. Build one per walk; call once per control step.
     """
 
-    def __init__(self, quick, steady, shift: ThresholdShift, gate, quick_offset, steady_offset, threshold):
+    def __init__(self, quick, steady, shift: ThresholdShift, gate, quick_offset, steady_offset, threshold, sudden=None):
+        self.sudden = np.full(4, np.inf) if sudden is None else np.asarray(sudden, float)
         self.quick, self.steady, self.shift, self.gate = quick, steady, shift, np.asarray(gate, float)
         self.quick_offset, self.steady_offset, self.threshold = quick_offset, steady_offset, threshold
         self.monitor, self.healthy, self.last = NoiseMonitor(), False, None
@@ -159,21 +163,21 @@ class SwitchAlarm:
         self.last = obs
         z = self.monitor(obs)
         quick, steady = self.quick(obs), float(np.mean([f(obs) for f in self.steady]))     # both always listen: they have memory
-        self.healthy = bool((z < self.gate).all())
+        self.healthy = bool((z < self.gate).all() and (self.monitor.res[-1] < self.sudden).all())
         return quick - self.quick_offset if self.healthy else float(self.shift.adjust(steady, z)) - self.steady_offset
 
     def __call__(self, k, obs):
         return self.score(obs) > self.threshold
 
 
-def load_switch(results):
-    """A function that builds a fresh SwitchAlarm from the files in ``results``."""
+def load_switch(results, settings="switch.json"):
+    """A function that builds a fresh SwitchAlarm from the files in ``results``. switch_sudden.json also reacts to sudden noise."""
     import json
     from pathlib import Path
     import torch
     from .forecaster import GRUForecaster, OnlineForecaster
     results = Path(results)
-    c, states = json.loads((results / "switch.json").read_text()), torch.load(results / "forecaster_switch.pt")
+    c, states = json.loads((results / settings).read_text()), torch.load(results / "forecaster_switch.pt")
     nets = {}
     for name, state in states.items():
         nets[name] = GRUForecaster().eval()
@@ -181,4 +185,5 @@ def load_switch(results):
     shift = ThresholdShift(c["anchors"], c["shifts"], c["gate"])
     quick = nets.pop("any-time")
     return lambda: SwitchAlarm(OnlineForecaster(quick), [OnlineForecaster(n) for n in nets.values()], shift, c["gate"],
-                               c["quick_offset"], c["steady_offset"], c["threshold"])
+                               c["quick_offset"], c["steady_offset"], c["threshold"],
+                               [np.inf if x is None else x for x in c.get("sudden", [None] * 4)])

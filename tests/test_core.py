@@ -297,3 +297,14 @@ def test_switch_alarm_uses_the_quick_alarm_only_with_healthy_sensors():
     assert (b == 3.0).all() and not noisy.healthy
     assert healthy(0, x[-1]) and not noisy(0, x[-1])
     assert np.isfinite(healthy.score(np.full(47, np.nan)))
+
+
+def test_sudden_noise_silences_the_quick_alarm_at_once():
+    from g1guard.sensor_health import SwitchAlarm, ThresholdShift, _residuals
+    x, shift = _walk_obs(160), ThresholdShift(np.zeros((1, 4)), np.array([0.0]), np.full(4, 9.0))
+    limit = 1.5 * _residuals(x[:-2], x[1:-1], x[2:]).max(0)
+    make = lambda sudden: SwitchAlarm(lambda o: 5.0, [lambda o: 1.0], shift, np.full(4, 9.0), 0.0, 0.0, 3.0, sudden)
+    x[150:, 9:21] += np.where(np.arange(10) % 2, 1.0, -1.0)[:, None]       # joint angles start to jump
+    slow, quick = make(None), make(limit)
+    a, b = ([alarm(k, o) for k, o in enumerate(x)] for alarm in (slow, quick))
+    assert a[149] and b[149] and a[150] and not any(b[150:])

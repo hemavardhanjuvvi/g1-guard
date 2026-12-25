@@ -33,19 +33,23 @@ ROBUST = ({"train": (6_000_000, 10000, "mixed:varied"), "val": (6_100_000, 1500,
 LEVELS = "x1.5", "x2", "onset"
 MILD = ({f"calib_{c}": (6_400_000 + 10_000 * i, 1500, f"single:{c}") for i, c in enumerate(LEVELS)}
         | {f"dev_{c}": (6_430_000 + 10_000 * i, 600, f"single:{c}") for i, c in enumerate(LEVELS)})
-SETS = {"anytime": SPLITS, "robust": ROBUST, "mild": MILD}
+# More kinds of noise that starts during the walk, to report only: twice the noise, and 4x noise in one group of sensors.
+ONSETS = "onset x2", "onset imu", "onset joints"
+SETS = {"anytime": SPLITS, "robust": ROBUST, "mild": MILD,
+        "sudden": {f"dev_{c}": (6_460_100 + 10_000 * i, 600, f"single:{c}") for i, c in enumerate(ONSETS)}}
 
 
 def change(sc, how, seed):
-    """usual | noisy: 4x noise | x1.5, x2: that much noise | onset: 4x noise from some moment on | brief: 0.02 s | long: 0.4 to 0.6 s | high: 0.35 m up | varied: a random mix of all of these."""
+    """usual | noisy: 4x noise | x1.5, x2: that much noise | onset: 4x noise from some moment on (see ONSETS) | brief: 0.02 s | long: 0.4 to 0.6 s | high: 0.35 m up | varied: a random mix of all of these."""
     from g1guard.sim import sample_scenario
     r = np.random.default_rng([seed, 6])
     if how == "noisy":
         return replace(sc, fault=(4.0,) * 5)
     if how.startswith("x"):
         return replace(sc, fault=(float(how[1:]),) * 5)
-    if how == "onset":
-        return replace(sc, fault=(4.0,) * 5, fault_time=r.uniform(1.0, sc.push_time + 1.0))
+    if how.startswith("onset"):
+        fault = {"onset": (4.0,) * 5, "onset x2": (2.0,) * 5, "onset imu": (4.0, 4.0, 1.0, 1.0, 1.0), "onset joints": (1.0, 1.0, 4.0, 4.0, 1.0)}[how]
+        return replace(sc, fault=fault, fault_time=r.uniform(1.0, sc.push_time + 1.0))
     if how == "high":
         return replace(sc, push_height=0.35)
     if how == "varied":

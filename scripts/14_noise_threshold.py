@@ -5,6 +5,8 @@
 val = how the threshold follows the noise, calib = the constant that gives the 5%, dev = report. No new walks are simulated.
     ... --gates     # two alarms and a switch: where to switch. Needs results/cache/mild_*.npz too (10_anytime_data.py --set mild)
     ... --freeze    # the chosen one -> results/switch.json, results/forecaster_switch.pt
+    ... --sudden    # a quick check for noise that starts during the walk: designs. Needs sudden_*.npz too (--set sudden)
+    ... --freeze-sudden    # the chosen one -> results/switch_sudden.json (same networks)
 """
 import importlib
 import json
@@ -25,6 +27,11 @@ KEEP = ROOT / "results/cache/noise_threshold"
 GUARANTEES = {"usual+noisy": ("usual", "noisy"), "+brief": ("usual", "noisy", "brief"), "+high": ("usual", "noisy", "brief", "high")}
 
 
+def which(split):
+    c = split.split("_")[-1]
+    return "mild" if c in E10.LEVELS else "sudden" if c in E10.ONSETS else "robust"
+
+
 def networks():
     R = ROOT / "results"
     out = {f"s{k}": T.network(T.saved("scratch, push labels, focus", k)) for k in range(3)}
@@ -33,7 +40,7 @@ def networks():
 
 def prepare(split, nets):
     """Walks with the noise level at every step and the score of every network, cached."""
-    T.SET = "mild" if split.split("_")[-1] in E10.LEVELS else "robust"
+    T.SET = which(split)
     d, path = T.load(split), KEEP / f"{split}.npz"
     if not path.exists():
         n = len(d["fall"])
@@ -62,10 +69,10 @@ def adjusted(d, name, shift):
     return np.concatenate([shift.adjust(d[name][i:i + 50], d["z"][i:i + 50]) for i in range(0, len(d["z"]), 50)]).astype(np.float32)
 
 
-def check(batch, d, split, walks=5):
+def check(batch, d, split, walks=5, settings="switch.json"):
     """The version that runs on the robot must agree with this one at every step."""
-    T.SET = "mild" if split.split("_")[-1] in E10.LEVELS else "robust"
-    build, off, switched, obs = H.load_switch(ROOT / "results"), 0.0, 0, T.load(split)["obs"]
+    T.SET = which(split)
+    build, off, switched, obs = H.load_switch(ROOT / "results", settings), 0.0, 0, T.load(split)["obs"]
     for i in range(walks):
         alarm, seen = build(), []
         for k in range(int(d["end"][i])):
@@ -106,6 +113,82 @@ def gates(nets, freeze=False):
                 f"{c} {x['false_alarm']:5.1%} {x['warned_300ms']:4.0%} {x['median_delay_s']:.2f}s" for c, x in r.items()), flush=True)
 
 
+def residuals(split):
+    """How much the sensors contradict each other at every step, without any averaging. [N,T,4], cached."""
+    path = KEEP / f"{split}_residuals.npy"
+    if not path.exists():
+        T.SET = which(split)
+        obs = T.load(split)["obs"]
+        out = np.zeros(obs.shape[:2] + (4,), np.float32)
+        for i in range(0, len(obs), 50):
+            o = obs[i:i + 50].astype(np.float32)
+            out[i:i + 50, 2:] = H._residuals(o[:, :-2], o[:, 1:-1], o[:, 2:])
+        np.save(path, out)
+    return np.load(path)
+
+
+def recent(r, w):
+    """Median of the last w steps."""
+    out = r.copy()
+    if w > 1:
+        out[:, w - 1:] = np.median(np.lib.stride_tricks.sliding_window_view(r, w, axis=1), -1)
+    return out
+
+
+def sudden(nets):
+    """A second, quick check of the noise, so that the any-time forecaster is dropped as soon as noise starts."""
+    names = "usual", "x1.5", "x2", "noisy", "onset", "brief", "high"
+    D = {f"{k}_{c}": prepare(f"{k}_{c}", nets) for k in ("calib", "dev") for c in names}
+    D |= {f"dev_{c}": prepare(f"dev_{c}", nets) for c in E10.ONSETS}
+    R = {k: residuals(k) for k in D}
+    c = json.loads((ROOT / "results/switch.json").read_text())
+    shift = H.ThresholdShift(c["anchors"], c["shifts"], c["gate"])
+    low = {k: adjusted(d, "mean", shift) - c["steady_offset"] for k, d in D.items()}
+    slow = {k: (d["z"] < np.array(c["gate"])).all(-1) for k, d in D.items()}
+    d, s = D["dev_onset"], np.where(slow["dev_onset"], D["dev_onset"]["any-time"] - c["quick_offset"], low["dev_onset"])
+    T.SET = "mild"
+    first, start = C.first_alarm(s, c["threshold"]), np.array([E10.scenario(d["seed0"] + i, "single:onset")[0].fault_time / 0.02 for i in range(len(s))])
+    lag = (first - start)[(d["fall"] < 0) & (first >= 0)]
+    print("false alarms, steps after the noise starts, deciles", np.percentile(lag, range(0, 101, 10)).round().tolist())
+    grav, angle, every = [0], [2], [0, 1, 2, 3]
+    for label, ch, w, ratio in [("as it is", None, 1, 1)] + [(f"{n} w{w} x{q}", ch, w, q) for n, ch in (("angle", angle), ("angle+gravity", grav + angle), ("all", every))
+                                                           for w in (1, 3) for q in (1.7, 2.3)]:
+        quick = {}
+        for k in D:
+            quick[k] = np.ones(slow[k].shape, bool)
+            if ch:
+                normal = np.median(recent(R["calib_usual"][:200, 60:300][..., ch], w), (0, 1))
+                quick[k] = (recent(R[k][..., ch], w) < ratio * normal).all(-1)
+        S_ = {k: np.where(slow[k] & quick[k], D[k]["any-time"] - c["quick_offset"], low[k]) for k in D}
+        tau = {n: C.conformal_threshold(T.safe_peaks(S_[f"calib_{n}"], D[f"calib_{n}"]), 0.05) for n in names}
+        print(f"{label}: quick check passes on healthy steps {quick['dev_usual'][:, 60:300].mean():.1%}; thresholds", {n: round(t, 2) for n, t in tau.items()})
+        for t in (max(tau[n] for n in names[:4]), max(tau[n] for n in names[:5])):
+            r = {n: T.report(S_[f"dev_{n}"], D[f"dev_{n}"], t)["all"] for n in (*names, *E10.ONSETS)}
+            print(f"   {t:5.2f} " + "  ".join(f"{n} {x['false_alarm']:5.1%} {x['warned_300ms']:4.0%} {x['median_delay_s']:.2f}s" for n, x in r.items()), flush=True)
+
+
+def freeze_sudden(nets):
+    """Chosen: gravity and joint angle, one step, 2.3 times normal. These two compare a sensor with another one, so a push hardly
+    moves them; gyro and joint speed are only compared with their own past."""
+    names = "usual", "x1.5", "x2", "noisy", "onset"
+    c = json.loads((ROOT / "results/switch.json").read_text())
+    shift = H.ThresholdShift(c["anchors"], c["shifts"], c["gate"])
+    normal = np.median(residuals("calib_usual")[:200, 60:300], (0, 1))
+    limit = np.where([True, False, True, False], 2.3 * normal, np.inf)
+    D, S = {}, {}
+    for k in [f"{a}_{n}" for a in ("calib", "dev") for n in names] + [f"dev_{n}" for n in E10.ONSETS]:
+        d = D[k] = prepare(k, nets)
+        ok = (d["z"] < np.array(c["gate"])).all(-1) & (residuals(k) < limit).all(-1)
+        S[k] = np.where(ok, d["any-time"] - c["quick_offset"], adjusted(d, "mean", shift) - c["steady_offset"])
+    tau = {n: C.conformal_threshold(T.safe_peaks(S[f"calib_{n}"], D[f"calib_{n}"]), 0.05) for n in names}
+    c |= {"sudden": [float(x) if np.isfinite(x) else None for x in limit], "threshold": max(tau.values()), "calibrated": names, "thresholds": tau,
+          "dev": {k[4:]: T.report(S[k], D[k], max(tau.values()))["all"] for k in D if k.startswith("dev")}}
+    (ROOT / "results/switch_sudden.json").write_text(json.dumps(c, indent=1))
+    print("threshold", c["threshold"], tau)
+    for split in ("dev_usual", "dev_onset"):
+        check(S[split], D[split], split, settings="switch_sudden.json")
+
+
 def main():
     T.SET, T.WORK = "robust", T.CACHE / "trainer_robust"
     torch.set_num_threads(4)
@@ -113,6 +196,10 @@ def main():
     nets = networks()
     if "--gates" in sys.argv:
         return gates(nets)
+    if "--freeze-sudden" in sys.argv:
+        return freeze_sudden(nets)
+    if "--sudden" in sys.argv:
+        return sudden(nets)
     if "--freeze" in sys.argv:
         return gates(nets, True)
     D = {f"{k}_{c}": prepare(f"{k}_{c}", nets) for k in ("calib", "dev") for c in E10.CONDITIONS}
