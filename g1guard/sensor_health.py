@@ -137,3 +137,48 @@ class AdaptiveAlarm:
         z = self.monitor(obs)
         self.trusted = bool(self.shift.in_range(z)) and not bad.any()
         return bool(self.shift.adjust(self.forecaster(obs), z) > self.threshold)
+
+
+class SwitchAlarm:
+    """Two alarms and a noise monitor. While every channel measures below ``gate``, the quick alarm decides; otherwise, and
+    until the noise is known, the average of the alarms trained on noisy sensors, with a threshold that follows the noise.
+
+    Each alarm has its own offset, so that one threshold suits both. Build one per walk; call once per control step.
+    """
+
+    def __init__(self, quick, steady, shift: ThresholdShift, gate, quick_offset, steady_offset, threshold):
+        self.quick, self.steady, self.shift, self.gate = quick, steady, shift, np.asarray(gate, float)
+        self.quick_offset, self.steady_offset, self.threshold = quick_offset, steady_offset, threshold
+        self.monitor, self.healthy, self.last = NoiseMonitor(), False, None
+
+    def score(self, obs):
+        obs = np.array(obs, np.float32)
+        bad = ~np.isfinite(obs)
+        if bad.any():                    # hold the last good reading, as in AdaptiveAlarm
+            obs[bad] = 0.0 if self.last is None else self.last[bad]
+        self.last = obs
+        z = self.monitor(obs)
+        quick, steady = self.quick(obs), float(np.mean([f(obs) for f in self.steady]))     # both always listen: they have memory
+        self.healthy = bool((z < self.gate).all())
+        return quick - self.quick_offset if self.healthy else float(self.shift.adjust(steady, z)) - self.steady_offset
+
+    def __call__(self, k, obs):
+        return self.score(obs) > self.threshold
+
+
+def load_switch(results):
+    """A function that builds a fresh SwitchAlarm from the files in ``results``."""
+    import json
+    from pathlib import Path
+    import torch
+    from .forecaster import GRUForecaster, OnlineForecaster
+    results = Path(results)
+    c, states = json.loads((results / "switch.json").read_text()), torch.load(results / "forecaster_switch.pt")
+    nets = {}
+    for name, state in states.items():
+        nets[name] = GRUForecaster().eval()
+        nets[name].load_state_dict(state)
+    shift = ThresholdShift(c["anchors"], c["shifts"], c["gate"])
+    quick = nets.pop("any-time")
+    return lambda: SwitchAlarm(OnlineForecaster(quick), [OnlineForecaster(n) for n in nets.values()], shift, c["gate"],
+                               c["quick_offset"], c["steady_offset"], c["threshold"])

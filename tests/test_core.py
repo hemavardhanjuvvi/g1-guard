@@ -284,3 +284,16 @@ def test_repeated_pushes():
     assert not np.allclose(q1, q2)
     split = replace(one, push_impulse=10.0, more_pushes=((2.0, 0.0, 10.0, 0.1),))   # overlapping pushes add up
     np.testing.assert_allclose(forces(split)[1], q1, atol=1e-6)
+
+
+def test_switch_alarm_uses_the_quick_alarm_only_with_healthy_sensors():
+    from g1guard.sensor_health import SwitchAlarm, ThresholdShift, noise_level
+    x, shift = _walk_obs(160), ThresholdShift(np.zeros((1, 4)), np.array([2.0]), np.full(4, 9.0))
+    top = np.nanmax(noise_level(x[None])[0], 0)
+    make = lambda gate: SwitchAlarm(lambda o: 5.0, [lambda o: 6.0, lambda o: 10.0], shift, gate, 1.0, 3.0, 3.5)
+    healthy, noisy = make(top + 0.1), make(top - 9)
+    a, b = np.array([healthy.score(o) for o in x]), np.array([noisy.score(o) for o in x])
+    assert a[-1] == 4.0 and healthy.healthy and a[0] == 3.0        # 5 - 1; before the noise is known: 8 - 2 - 3
+    assert (b == 3.0).all() and not noisy.healthy
+    assert healthy(0, x[-1]) and not noisy(0, x[-1])
+    assert np.isfinite(healthy.score(np.full(47, np.nan)))
