@@ -92,9 +92,10 @@ def trial(job):
     return arm, seed, kind, out
 
 
-def init(weights, threshold):
+def init(weights, threshold, retrained=True):
     E2.setup()
-    E2.load_retrained(weights, threshold)
+    if retrained:
+        E2.load_retrained(weights, threshold)
 
 
 def mismatches(rows, stored):
@@ -111,28 +112,39 @@ def main():
     ap.add_argument("--threshold", type=Path, default=E2.RETRAINED[1], help='JSON file with "threshold" and "alpha"')
     ap.add_argument("--workers", type=int, default=4, help="about 0.5 GB of memory each")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--early", action="store_true", help="run only the arms that do not use the retrained alarm, before it exists")
+    ap.add_argument("--reuse", type=Path, help="file written by --early; its arms are not run again")
     a = ap.parse_args()
     first = a.original800
     n = a.n or (800 if first else 400)
     seed0 = a.seed0 if a.seed0 is not None else (400_000 if first else 4_500_000)
     out = a.out or ROOT / "results" / ("anytime_original800.json" if first else "anytime_test.json")
+    if a.early and (first or not a.out):
+        ap.error("--early is for the sealed test and needs --out")
     for f in (a.weights, a.threshold):
-        if not f.exists():
+        if not a.early and not f.exists():
             ap.error(f"{f} is missing")
     if out.exists():
         ap.error(f"{out} exists. The test is meant to run once; move the file away to run it again.")
-    alarm = json.loads(a.threshold.read_text())
+    alarm = {"alpha": None, "threshold": None} if a.early else json.loads(a.threshold.read_text())
     arms, kinds = (["original", "retrained"], [FIRST_TEST]) if first else (list(ARMS), KINDS)
-    jobs = [(arm, seed0 + i, kind) for i in range(n) for kind in kinds for arm in arms]
+    if a.early:
+        arms = ["original", "told"]
     R, t0 = {arm: {k: {} for k in kinds} for arm in arms}, time.time()
+    if a.reuse:
+        old = json.loads(a.reuse.read_text())
+        assert (old["seed0"], old["n"]) == (seed0, n), "the reused file covers other walks"
+        R |= {arm: {k: {int(s): r for s, r in rows.items()} for k, rows in by.items()} for arm, by in old["arms"].items()}
+        arms = [arm for arm in arms if arm not in old["arms"]]
+    jobs = [(arm, seed0 + i, kind) for i in range(n) for kind in kinds for arm in arms]
     # a fresh worker every 400 trials, so that memory cannot build up over a long run
-    with Pool(a.workers, init, (a.weights, a.threshold), maxtasksperchild=100) as pool:
+    with Pool(a.workers, init, (a.weights, a.threshold, not a.early), maxtasksperchild=100) as pool:
         for i, (arm, seed, kind, r) in enumerate(pool.imap_unordered(trial, jobs, chunksize=4)):
             R[arm][kind][seed] = r
             if i % 1000 == 0:
                 print(f"{i}/{len(jobs)}  {time.time() - t0:.0f}s", flush=True)
     out.write_text(json.dumps({"seed0": seed0, "n": n, "alpha": alarm["alpha"], "threshold": alarm["threshold"],
-                               "weights_sha256": hashlib.sha256(a.weights.read_bytes()).hexdigest(), "arms": R}))
+                               "weights_sha256": None if a.early else hashlib.sha256(a.weights.read_bytes()).hexdigest(), "arms": R}))
     print(f"wall {time.time() - t0:.0f}s -> {out}")
     if first:
         stored = json.loads((ROOT / "results/rescue_fast.json").read_text())["arms"]["Fast network"]
