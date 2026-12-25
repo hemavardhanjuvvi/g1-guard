@@ -35,7 +35,9 @@ FAST_ARMS = {
     "Fast network, 20 ms late": ("Learned (GRU)", True, False, 1, False, "net"),
     "Fast network, push known": ("oracle", True, False, 0, False, "net"),
     "Teacher, instant": ("Learned (GRU)", True, False, 0, False, 128),
+    "Fast network, retrained alarm": ("Retrained", True, False, 0, False, "net"),    # needs the two files below
 }
+RETRAINED = ROOT / "results" / "forecaster_anytime.pt", ROOT / "results" / "anytime.json"    # weights, threshold
 _ctx = {}
 
 
@@ -52,6 +54,15 @@ def setup():
     _ctx.update(net=net.eval(), policy=WalkPolicy(), tau={k: v["0.05"]["threshold"] for k, v in th.items()})
 
 
+def load_retrained(weights=RETRAINED[0], threshold=RETRAINED[1]):
+    """Called only when an arm asks for the retrained alarm, so every other arm works without its files."""
+    import torch
+    from g1guard.forecaster import GRUForecaster
+    net = GRUForecaster()
+    net.load_state_dict(torch.load(weights))
+    _ctx["retrained"] = net.eval(), float(json.loads(Path(threshold).read_text())["threshold"])
+
+
 def make_alarm(kind, sim, sc):
     from g1guard.data import capture_distance
     from g1guard.forecaster import OnlineForecaster
@@ -60,6 +71,12 @@ def make_alarm(kind, sim, sc):
     if kind == "oracle":     # knows the exact moment each push lands; no real sensor does
         starts = [int(t / 0.02) + 1 for t in (sc.push_time, *(p[0] for p in sc.more_pushes))]
         return lambda k, o: any(k0 <= k < k0 + 50 for k0 in starts)
+    if kind == "Retrained":
+        if "retrained" not in _ctx:
+            load_retrained()
+        net, limit = _ctx["retrained"]
+        g = OnlineForecaster(net)
+        return lambda k, o: g(o) > limit
     tau = _ctx["tau"].get(kind, _ctx["tau"]["Learned (GRU)"])
     if kind == "Tilt":
         return lambda k, o: np.arccos(np.clip(-o[5], -1, 1)) > tau
