@@ -4,6 +4,12 @@
     python scripts/11_anytime_test.py --original800   # the first test's 800 trials -> results/anytime_original800.json
 
 Written before the retrained alarm existed. Four arms face identical walks; 12_anytime_figure.py analyses them.
+
+Fixed in advance:
+  main question     with one push 10 s later than usual, does the retrained alarm keep more walks up than the original?
+                    (paired exact test, 5% level; every other comparison is descriptive)
+  must not get worse   survival with the push at the usual time (paired exact test)
+  must hold         false alarms in at most 5% of safe unaided walks, over the four one-push conditions together
 """
 import argparse
 import hashlib
@@ -103,7 +109,7 @@ def main():
     ap.add_argument("--seed0", type=int, help="default 4_500_000; 400_000 with --original800")
     ap.add_argument("--weights", type=Path, default=E2.RETRAINED[0], help="retrained alarm")
     ap.add_argument("--threshold", type=Path, default=E2.RETRAINED[1], help='JSON file with "threshold" and "alpha"')
-    ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--workers", type=int, default=4, help="about 0.5 GB of memory each")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     first = a.original800
@@ -119,7 +125,8 @@ def main():
     arms, kinds = (["original", "retrained"], [FIRST_TEST]) if first else (list(ARMS), KINDS)
     jobs = [(arm, seed0 + i, kind) for i in range(n) for kind in kinds for arm in arms]
     R, t0 = {arm: {k: {} for k in kinds} for arm in arms}, time.time()
-    with Pool(a.workers, init, (a.weights, a.threshold)) as pool:
+    # a fresh worker every 400 trials, so that memory cannot build up over a long run
+    with Pool(a.workers, init, (a.weights, a.threshold), maxtasksperchild=100) as pool:
         for i, (arm, seed, kind, r) in enumerate(pool.imap_unordered(trial, jobs, chunksize=4)):
             R[arm][kind][seed] = r
             if i % 1000 == 0:

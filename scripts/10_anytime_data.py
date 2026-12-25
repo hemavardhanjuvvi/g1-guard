@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 E2 = importlib.import_module("2_rescue")
 
+PART = 250
 STEPS, SETTLE = 830, 3.3                 # up to 16.6 s; every walk goes on 3.3 s after its last push
 # split: (first seed, walks, kind). Final tests use seeds from 4_500_000, which nothing here touches.
 SPLITS = {"train": (4_000_000, 9000, "mixed"), "val": (4_100_000, 1200, "mixed"),
@@ -75,17 +76,27 @@ def walk(job):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--workers", type=int, default=3)     # each one needs a few hundred MB
+    ap.add_argument("--workers", type=int, default=2)     # each one needs a few hundred MB
     workers = ap.parse_args().workers
     out, t0 = ROOT / "results" / "cache", time.time()
     out.mkdir(parents=True, exist_ok=True)
-    with Pool(workers) as pool:
+    keys = "obs", "valid", "fall", "steps", "last_push"
+    with Pool(workers, maxtasksperchild=20) as pool:        # fresh processes now and then keep memory flat
         for name, (seed0, n, kind) in SPLITS.items():
             if (out / f"anytime_{name}.npz").exists():
                 continue
-            O, V, F, T, L = zip(*pool.imap(walk, [(seed0 + i, kind) for i in range(n)], chunksize=8))
-            np.savez(out / f"anytime_{name}.npz", obs=np.stack(O), valid=np.stack(V), fall=np.array(F), steps=np.array(T), last_push=np.array(L), seed0=seed0)
-            print(f"{name}: {n} walks, {np.mean(np.array(F) >= 0):.0%} fall, {np.mean([v[0] for v in V]):.0%} never helped, {time.time() - t0:.0f}s", flush=True)
+            parts = [out / f"part_{name}_{i}.npz" for i in range(0, n, PART)]       # an interrupted run resumes here
+            for i, part in zip(range(0, n, PART), parts):
+                if not part.exists():
+                    rows = pool.map(walk, [(seed0 + k, kind) for k in range(i, min(i + PART, n))], chunksize=10)
+                    np.savez(part.with_suffix(".tmp.npz"), **{k: np.array(v) for k, v in zip(keys, zip(*rows))})
+                    part.with_suffix(".tmp.npz").replace(part)
+                    print(f"{part.stem}  {time.time() - t0:.0f}s", flush=True)
+            D = {k: np.concatenate([np.load(q)[k] for q in parts]) for k in keys}
+            np.savez(out / f"anytime_{name}.npz", **D, seed0=seed0)
+            for q in parts:
+                q.unlink()
+            print(f"{name}: {n} walks, {np.mean(D['fall'] >= 0):.0%} fall, {D['valid'][:, 0].mean():.0%} never helped", flush=True)
 
 
 if __name__ == "__main__":

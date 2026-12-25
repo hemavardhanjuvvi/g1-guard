@@ -102,6 +102,17 @@ def report(S, alpha):
             print(f"CHECK: {s['inconsistent']} walks where the alarm differs between the unaided and the helped walk before any help")
 
 
+def verdict(S):
+    """The three points fixed in advance in 11_anytime_test.py."""
+    print("\n== Fixed in advance")
+    for kind, name in (("late@10.0", "main question, 10 s later"), ("late@0.0", "usual time")):
+        u, v, p = S[kind]["retrained vs original"]
+        print(f"{name}: survives only with the retrained alarm {u}, only with the original {v}, p={p:.1e}")
+    for a in E6.ALARMS:
+        k, n = (sum(S[kind]["alarm"][a]["false"][i] for kind in E6.SINGLE) for i in (0, 1))
+        print(f"{NAMES[a][0]}: false alarms with one push, all four times together {show(rate(k, n))}")
+
+
 def original800(D):
     """The first test's trials. The unaided walks are the stored ones."""
     stored = json.loads((ROOT / "results/rescue_fast.json").read_text())["arms"]
@@ -134,10 +145,10 @@ def draw(S, alpha, path):
             x = np.array(use) + (j - (len(arms) - 1) / 2) * 0.18
             c = NAMES[arm][1]
             a.vlines(x, [rows[i][3] for i in use], [rows[i][4] for i in use], color=c, lw=1.8)
-            a.scatter(x, [rows[i][2] for i in use], s=52, color=c, edgecolor="white", linewidth=1.2, zorder=3)
+            a.scatter(x, [rows[i][2] for i in use], s=52, color=c, edgecolor="white", linewidth=1.2, zorder=3, clip_on=False)
         for i, k in enumerate(kinds):
             if get(S[k], arms[0])[1] < MIN_WALKS:
-                a.text(i, 0.05, "too few\nwalks", transform=a.get_xaxis_transform(), ha="center", color=INK2, fontsize=8)
+                a.text(i, 0.97, "too few\nwalks", transform=a.get_xaxis_transform(), ha="center", va="top", color=INK2, fontsize=8)
         a.set_xticks(range(len(kinds)), [LABELS[k] for k in kinds])
         a.set_xlim(-0.6, len(kinds) - 0.4)
         a.tick_params(axis="x", length=0)
@@ -153,8 +164,7 @@ def draw(S, alpha, path):
     ax[1].set(title="Still standing at the end", ylabel="Share of walks (%)", ylim=(0, 104))
     points(ax[2], E6.KINDS, list(E6.ALARMS), lambda s, a: s["alarm"][a]["false"])
     ax[2].axhline(100 * alpha, color=INK2, lw=1.3, ls=(0, (6, 4)))
-    ax[2].text(8.35, 100 * alpha, f"{100 * alpha:g}% target", ha="right", va="bottom", color=INK2, fontsize=9)
-    ax[2].set(title="False alarms in walks that were safe unaided", ylabel="Share of safe walks (%)")
+    ax[2].set(title=f"False alarms in walks that were safe unaided (dashed: {100 * alpha:g}% target)", ylabel="Share of safe walks (%)")
     ax[2].set_ylim(0, max(12, 1.1 * ax[2].dataLim.y1))
     points(ax[3], E6.SINGLE, list(E6.ALARMS), lambda s, a: s["alarm"][a]["warned"])
     ax[3].set(title="Falls warned at least 0.3 s ahead, one push", ylabel="Share of unaided falls (%)", ylim=(0, 102))
@@ -174,6 +184,7 @@ def main():
     D = json.loads(a.test.read_text())
     S = analyse(D)
     report(S, D["alpha"])
+    verdict(S)
     if a.original800.exists():
         original800(json.loads(a.original800.read_text()))
     draw(S, D["alpha"], a.out)
