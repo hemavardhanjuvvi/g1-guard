@@ -176,3 +176,15 @@ def test_networks_are_trained_again_when_settings_change(monkeypatch):
         monkeypatch.setitem(T.VARIANTS, name, T.VARIANTS[name] | {"focus": 2.0})
         T.train_missing([(name, 0)], 3)
     assert len(fits) == 3
+
+
+def test_varied_walks():
+    D = importlib.import_module("10_anytime_data")
+    assert D.scenario(4_100_000, "mixed") == D.base(4_100_000, "mixed")              # the earlier walks are unchanged
+    sc = [D.scenario(5_100_000 + i, "mixed:varied")[0] for i in range(200)]
+    assert 0.3 < np.mean([max(s.fault) > 1 for s in sc]) < 0.8 and max(max(s.fault) for s in sc) <= 5.001
+    assert min(s.push_duration for s in sc) >= 0.02 and max(s.push_duration for s in sc) <= 0.6
+    from g1guard.sim import G1Sim
+    sim = G1Sim(Scenario(0, push_impulse=20.0, push_time=0.0, push_dir=0.0, push_height=0.35))
+    sim.step(sim.observe(sim.sense()))
+    np.testing.assert_allclose(sim.d.xfrc_applied[1, :5], [200, 0, 0, 0, 70], atol=1e-9)

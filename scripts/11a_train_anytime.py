@@ -25,6 +25,7 @@ from g1guard import forecaster as F
 
 E10 = importlib.import_module("10_anytime_data")
 CACHE, WORK = ROOT / "results" / "cache", ROOT / "results" / "cache" / "trainer"
+SET = "anytime"                          # or "robust": see main_robust
 ALPHA, BINS = 0.05, (1.5, 3.5, 6.0, 9.0, 13.2)
 ALPHAS = np.arange(0.02, 0.101, 0.01)    # variants are compared over a range of false-alarm rates, not at one noisy threshold
 
@@ -53,12 +54,12 @@ def mapped_obs(path):
 
 def load(split):
     """The saved walks, plus the end of each one and the first step at which each of its pushes can be seen."""
-    path = CACHE / f"anytime_{split}.npz"
+    path = CACHE / f"{SET}_{split}.npz"
     with np.load(path) as z:
         d = {k: z[k] for k in ("valid", "fall", "steps", "last_push")} | {"seed0": int(z["seed0"])}
     d["obs"] = mapped_obs(path)
     d["end"] = np.where(d["fall"] >= 0, d["fall"], d["steps"])
-    kind, d["pushes"] = E10.SPLITS[split][2], []
+    kind, d["pushes"] = E10.SETS[SET][split][2], []
     for i, end in enumerate(d["end"]):
         sc, steps, _ = E10.scenario(d["seed0"] + i, kind)      # draws the scenario again; simulates nothing
         times = [sc.push_time, *(p[0] for p in sc.more_pushes)] if sc.push_impulse else []
@@ -211,7 +212,7 @@ def saved(name, seed):
 
 def train_missing(runs, epochs):
     """Train what is missing, older than the data or made with other settings, one network at a time. Returns val metrics."""
-    out, made = {}, max((CACHE / f"anytime_{k}.npz").stat().st_mtime for k in ("train", "val"))
+    out, made = {}, max((CACHE / f"{SET}_{k}.npz").stat().st_mtime for k in ("train", "val"))
     for name, seed in runs:
         path = saved(name, seed)
         settings, log = VARIANTS[name] | {"epochs": epochs}, path.with_suffix(".json")
@@ -233,15 +234,47 @@ def network(path):
     return net.eval()
 
 
+def main_robust(seeds, epochs):
+    """The chosen recipe on the varied walks. The threshold is the largest of four, so each calibrated condition gets its 5%."""
+    name, val, out = "scratch, push labels, focus", load("val"), {}
+    runs = train_missing([(name, seed) for seed in range(seeds)], epochs)
+    seed = min(range(seeds), key=lambda k: runs[name, k]["delay"])
+    net = network(saved(name, seed))
+    taus = {}
+    for c in E10.CONDITIONS:
+        d = load(f"calib_{c}")
+        taus[c] = C.conformal_threshold(safe_peaks(scores(net, d), d), ALPHA)
+    tau = max(taus.values())
+    print("val", {k[1]: m["delay"] for k, m in runs.items()}, "seed", seed, "thresholds", taus)
+    R = ROOT / "results"
+    old = json.loads((R / "forecast.json").read_text())["methods"]["Learned (GRU)"]["0.05"]["threshold"]
+    rivals = {"original": (network(R / "forecaster.pt"), old), "any-time": (network(R / "forecaster_anytime.pt"),
+              json.loads((R / "anytime.json").read_text())["threshold"]), "robust": (net, tau)}
+    for c in E10.CONDITIONS:
+        d = load(f"dev_{c}")
+        out[c] = {k: report(scores(n, d), d, t)["all"] for k, (n, t) in rivals.items()}
+        out[c]["robust, own threshold"] = report(scores(net, d), d, taus[c])["all"]
+        for k, r in out[c].items():
+            print(f"dev {c:6s} {k:22s} false alarms {r['false_alarm']:.1%} of {r['n_safe']}   warned {r['warned_300ms']:.0%} of {r['n_falls']}   delay {r['median_delay_s']:.2f} s")
+    torch.save(net.state_dict(), R / "forecaster_robust.pt")
+    (R / "robust.json").write_text(json.dumps({"threshold": tau, "alpha": ALPHA, "thresholds": taus, "seed": seed, "dev": out}, indent=1))
+
+
 def main():
+    global SET, WORK
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--threads", type=int, default=2, help="more did not train faster")
     ap.add_argument("--epochs", type=int, default=14)
     ap.add_argument("--seeds", type=int, default=3, help="seeds for the best variant")
+    ap.add_argument("--set", choices=E10.SETS, default="anytime")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.set_flush_denormal(True)
+    if a.set == "robust":
+        SET, WORK = "robust", CACHE / "trainer_robust"
     WORK.mkdir(parents=True, exist_ok=True)
+    if a.set == "robust":
+        return main_robust(a.seeds, a.epochs)
     val, old = load("val"), network(ROOT / "results" / "forecaster.pt")
     tau_old = json.loads((ROOT / "results" / "forecast.json").read_text())["methods"]["Learned (GRU)"]["0.05"]["threshold"]
 

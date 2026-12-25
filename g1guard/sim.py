@@ -55,6 +55,7 @@ class Scenario:
     push_dir: float = 0.0        # rad, world frame
     push_impulse: float = 0.0    # N s
     push_duration: float = 0.1   # s
+    push_height: float = 0.0     # m above the trunk's centre of mass, for all pushes
     more_pushes: tuple = ()      # further pushes, each (time, direction, impulse, duration)
     friction: float = 1.0
     payload: float = 0.0         # kg added to the trunk
@@ -195,6 +196,9 @@ class G1Sim:
                 if start <= now < start + duration:
                     f = impulse / duration
                     self.d.xfrc_applied[1, :2] += f * np.cos(angle), f * np.sin(angle)
+            if self.sc.push_height:
+                fx, fy = self.d.xfrc_applied[1, :2]
+                self.d.xfrc_applied[1, 3:5] = -fy * self.sc.push_height, fx * self.sc.push_height
             mujoco.mj_step(self.m, self.d)
         self.k += 1
 

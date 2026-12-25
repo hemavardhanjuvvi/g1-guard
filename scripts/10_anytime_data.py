@@ -24,8 +24,44 @@ STEPS, SETTLE = 830, 3.3                 # up to 16.6 s; every walk goes on 3.3 
 SPLITS = {"train": (4_000_000, 9000, "mixed"), "val": (4_100_000, 1200, "mixed"),
           "calib": (4_200_000, 2500, "single"), "dev": (4_300_000, 1500, "single"), "dev_mixed": (4_400_000, 1000, "mixed")}
 
+# For an alarm that also copes with noisy sensors and other pushes. Calibration and dev: one push at any time, one condition each.
+CONDITIONS = "usual", "noisy", "brief", "high"
+ROBUST = ({"train": (6_000_000, 10000, "mixed:varied"), "val": (6_100_000, 1500, "mixed:varied")}
+          | {f"calib_{c}": (6_200_000 + 10_000 * i, 1500, f"single:{c}") for i, c in enumerate(CONDITIONS)}
+          | {f"dev_{c}": (6_300_000 + 10_000 * i, 600, f"single:{c}") for i, c in enumerate(CONDITIONS)})
+SETS = {"anytime": SPLITS, "robust": ROBUST}
+
+
+def change(sc, how, seed):
+    """usual | noisy: 4x noise | brief: 0.02 s | long: 0.4 to 0.6 s | high: 0.35 m up | varied: a random mix of all of these."""
+    from g1guard.sim import sample_scenario
+    r = np.random.default_rng([seed, 6])
+    if how == "noisy":
+        return replace(sc, fault=(4.0,) * 5)
+    if how == "high":
+        return replace(sc, push_height=0.35)
+    if how == "varied":
+        if r.random() < 0.6:
+            f = sample_scenario(seed, "random_fault" if r.random() < 0.6 else "random_group")      # up to 5x, some from mid-walk
+            sc = replace(sc, fault=f.fault, fault_time=f.fault_time)
+        if r.random() < 0.5:
+            sc = replace(sc, push_height=r.uniform(-0.2, 0.4))
+        length = lambda old: old if (u := r.random()) < 0.4 else r.uniform(0.02, 0.08) if u < 0.7 else r.uniform(0.2, 0.6)
+    elif how in ("brief", "long"):
+        length = lambda old: 0.02 if how == "brief" else r.uniform(0.4, 0.6)
+    else:
+        return sc
+    return replace(sc, push_duration=length(sc.push_duration), more_pushes=tuple((t, a, j, length(d)) for t, a, j, d in sc.more_pushes))
+
 
 def scenario(seed, kind):
+    """See base(); "kind:how" also applies change()."""
+    kind, _, how = kind.partition(":")
+    sc, steps, help_until = base(seed, kind)
+    return change(sc, how, seed), steps, help_until
+
+
+def base(seed, kind):
     """single: one push at any time from 1.5 to 13.2 s. mixed: 0 to 4 pushes; some walks are helped by the rescue until just before
     the last push, so that the alarm also learns what a robot looks like after it has been rescued.
     Returns (scenario, steps, step at which help stops or 0)."""
@@ -76,16 +112,18 @@ def walk(job):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--workers", type=int, default=2)     # each one needs a few hundred MB
-    workers = ap.parse_args().workers
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--set", choices=SETS, default="anytime")     # each one needs a few hundred MB
+    a = ap.parse_args()
+    workers, prefix = a.workers, a.set
     out, t0 = ROOT / "results" / "cache", time.time()
     out.mkdir(parents=True, exist_ok=True)
     keys = "obs", "valid", "fall", "steps", "last_push"
     with Pool(workers, maxtasksperchild=20) as pool:        # fresh processes now and then keep memory flat
-        for name, (seed0, n, kind) in SPLITS.items():
-            if (out / f"anytime_{name}.npz").exists():
+        for name, (seed0, n, kind) in SETS[prefix].items():
+            if (out / f"{prefix}_{name}.npz").exists():
                 continue
-            parts = [out / f"part_{name}_{i}.npz" for i in range(0, n, PART)]       # an interrupted run resumes here
+            parts = [out / f"part_{prefix}_{name}_{i}.npz" for i in range(0, n, PART)]       # an interrupted run resumes here
             for i, part in zip(range(0, n, PART), parts):
                 if not part.exists():
                     rows = pool.map(walk, [(seed0 + k, kind) for k in range(i, min(i + PART, n))], chunksize=10)
@@ -93,7 +131,7 @@ def main():
                     part.with_suffix(".tmp.npz").replace(part)
                     print(f"{part.stem}  {time.time() - t0:.0f}s", flush=True)
             D = {k: np.concatenate([np.load(q)[k] for q in parts]) for k in keys}
-            np.savez(out / f"anytime_{name}.npz", **D, seed0=seed0)
+            np.savez(out / f"{prefix}_{name}.npz", **D, seed0=seed0)
             for q in parts:
                 q.unlink()
             print(f"{name}: {n} walks, {np.mean(D['fall'] >= 0):.0%} fall, {D['valid'][:, 0].mean():.0%} never helped", flush=True)
