@@ -246,7 +246,42 @@ With noisy sensors it usually sounds before any push. It probably reacts to the 
 the same strength is a sharper jolt, and noise looks like many small ones.
 
 **Which one to use.** The new alarm if pushes can come at any time and the sensors are healthy. The original if the sensors
-may be noisy. No alarm here does both.
+may be noisy. The next section tries to get both from one alarm.
+
+## One alarm for noisy sensors and varied pushes
+
+**Method.** The same network and recipe as the any-time alarm, trained on 10,000 new walks with sensor noise up to 5 times
+normal (some starting mid-walk), pushes of 0.02 to 0.6 s, and push heights from 0.2 m below to 0.4 m above the usual point.
+Conformal thresholds were fitted separately for four conditions, 1,500 walks each, and the largest one is used. The test and
+its three criteria were committed before training, and it was run once: 400 new walks per condition, fast rescue network.
+
+| Condition | False alarms, safe walks: original | any-time | robust | Falls prevented: original | any-time | robust |
+|---|---|---|---|---|---|---|
+| Usual | 1.7% | 3.9% | **0.4%** | 33% | **45%** | 25% |
+| Noise x4 | 8.9% | 99.5% | **0.5%** | 19% | **46%** | 16% |
+| Push of 0.02 s | 3.6% | 66% | **0.9%** | 32% | **55%** | 27% |
+| Push 0.35 m higher | 20% | 53% | **4.3%** | 10% | **15%** | 7% |
+| Long push (not calibrated) | 1.9% | 0.8% | **0.4%** | 20% | **31%** | 30% |
+| Noise x3 (not calibrated) | 1.8% | 77% | **0.0%** | 22% | **52%** | 20% |
+| Noise x4, no push, 13 s | 2.3% | 100% | **0.3%** | (1 fall) | | |
+
+1. *False alarms at most 5% in each calibrated condition:* **met**, 0.4% to 4.3%. For high pushes only 117 walks were
+   safe, and the 95% interval reaches 9.7%.
+2. *Survival with usual pushes not worse than the any-time alarm:* **not met**. 25% of falls prevented against 45%
+   (10 walks better, 44 worse, p < 0.001).
+3. *Survival with noisy sensors better than the original:* **not met**. 16% against 19% (14 better, 18 worse, p = 0.60).
+
+**What it means.** The false alarms are fixed; the rescues are not. One threshold has to cover high pushes, which need 4.75
+where usual pushes need 3.08. Everywhere else the alarm is therefore stricter than necessary and warns later. On the
+development walks its median delay with usual pushes was 0.24 s, and 0.14 s with a threshold for that condition alone, so
+the threshold explains much of the loss but not all of it (any-time alarm: 0.10 s).
+
+**Which one to use now.** It depends on what a false alarm costs.
+
+- *It only triggers this rescue:* the any-time alarm. It prevented the most falls in all six pushed conditions, noise
+  included, and its needless rescues caused at most 5 falls among the 222 safe walks of a condition. With noisy sensors it
+  is no longer a warning, though: it sounds almost always, so the robot is in effect rescuing all the time.
+- *It stops the robot or calls a person:* the robust alarm, the only one that stayed at or below 5% in every condition.
 
 ## Keeping the guarantee when sensors degrade
 
@@ -325,8 +360,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 - The fast network copies a planner that knows only this simulator, and it was trained on pushes like those in the test.
   It has no safety check of its own on an unfamiliar state.
 - Simulation only, one robot, one walking policy, flat ground, pushes to the trunk only.
-- No alarm here is good at everything: the original is late for pushes later in a walk, and the retrained one gives false
-  alarms with noisy sensors and very short pushes (see above).
+- No alarm here is good at everything: the original is late for pushes later in a walk, the any-time alarm gives false
+  alarms with noisy sensors and unusual pushes, and the robust alarm keeps false alarms low but prevents fewer falls.
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
 - The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
@@ -335,13 +370,12 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **One alarm for all conditions.** Train on pushes at any time together with sensor noise and pushes of other lengths and
-   heights, then fit the noise-dependent threshold to it. A cheaper step first: let the noise monitor switch between the
-   two alarms.
+1. **Earlier warnings from the robust alarm.** Replace its single threshold by one that follows the noise estimate, and
+   treat high pushes separately, since they set the threshold for everything else. This needs new test walks.
 2. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
    whether the robot stays up.
-3. **Get information back from noisy sensors.** Retrain the forecaster on noisy data and give it the noise estimate, so
-   that warnings, not only the false-alarm rate, survive degraded sensors.
+3. **Get information back from noisy sensors.** Training on noisy data was not enough. Next: give the forecaster the noise
+   estimate as an input.
 4. **Widen the test.** 29-joint G1 with arms, uneven ground, a second walking policy.
 5. **Link to human balance.** Compare the planner's chosen foot placements with human reactive stepping. This
    connects directly to the walking and foot-placement research, and few robotics groups could do it.

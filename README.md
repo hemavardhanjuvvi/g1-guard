@@ -19,6 +19,11 @@ there, and between 43% and 48% at every time tested.
 needs healthy sensors. At 4 times the normal sensor noise it sounds in almost every walk. See "An alarm for any time" in
 [DESIGN.md](DESIGN.md).
 
+**A third alarm fixes the false alarms, at a price.** Trained on noisy sensors and on short, long, high and low pushes, it gives
+false alarms in 0.4% to 4.3% of safe walks in every condition tested. But it warns later: with usual pushes it prevents 25% of
+falls where the any-time alarm prevents 45%, and with noisy sensors it does no better than the original (16% against 19%). Use it
+when a false alarm is costly. See "One alarm for noisy sensors and varied pushes" in [DESIGN.md](DESIGN.md).
+
 Everything here is simulation (Unitree G1, 12 leg joints, MuJoCo). The question, method, results and
 limits are in [DESIGN.md](DESIGN.md).
 
@@ -61,6 +66,14 @@ For the alarm that works at any time (about 2.5 hours; the trained alarm is incl
 .venv\Scripts\python scripts/11_anytime_test.py --original800
 .venv\Scripts\python scripts/12_anytime_figure.py       # every number in the tables, and the figure
 .venv\Scripts\python scripts/dev_probe_alarm.py results/forecaster_anytime.pt 3.744 --rescue    # noise and unusual pushes
+```
+
+For the alarm trained on noisy sensors and varied pushes (the trained alarm is included):
+
+```
+.venv\Scripts\python scripts/10_anytime_data.py --set robust
+.venv\Scripts\python scripts/11a_train_anytime.py --set robust
+.venv\Scripts\python scripts/13_robust_test.py --analyse    # reprints the stored test
 ```
 
 For the sensor-fault experiment:
