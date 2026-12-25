@@ -11,9 +11,13 @@ degrade), and searches simulated futures for a way to stay upright.
 The fast rescue network prevents 48% of falls and answers in 0.5 ms. The planner it learned from needs about 100 ms, and
 with that delay prevents 24%.
 
-**Known weakness:** these figures are for pushes about 3 s into a walk, as in training. When the same push comes 10 s later,
-the network prevents 19% of falls, because the forecaster raises its alarm late. The rescue itself still works
-(53% when told of the push). See "Repeated and late pushes" in [DESIGN.md](DESIGN.md).
+**When the push comes matters.** Those figures are for pushes about 3 s into a walk. The original alarm had learned when to
+expect a push, and with one 10 s later only 20% of falls are prevented. An alarm retrained on pushes at any time prevents 46%
+there, and between 43% and 48% at every time tested.
+
+**Known weaknesses of the retrained alarm:** at the usual time it prevents 44% of falls where the original prevents 50%, and it
+needs healthy sensors. At 4 times the normal sensor noise it sounds in almost every walk. See "An alarm for any time" in
+[DESIGN.md](DESIGN.md).
 
 Everything here is simulation (Unitree G1, 12 leg joints, MuJoCo). The question, method, results and
 limits are in [DESIGN.md](DESIGN.md).
@@ -23,7 +27,7 @@ limits are in [DESIGN.md](DESIGN.md).
 ```
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python -m pytest tests          # under a minute
+.venv\Scripts\python -m pytest tests          # about 1.5 min
 .venv\Scripts\python scripts/1_forecast.py    # about 20 min: trials, training, calibration
 .venv\Scripts\python scripts/2_rescue.py --n 800   # about 30 min on 10 cores
 .venv\Scripts\python scripts/4_figures.py
@@ -46,6 +50,17 @@ For repeated and late pushes (about an hour in total):
 .venv\Scripts\python scripts/8_repeated_pushes.py endurance
 .venv\Scripts\python scripts/8_repeated_pushes.py timing
 .venv\Scripts\python scripts/9_repeated_figure.py
+```
+
+For the alarm that works at any time (about 2.5 hours; the trained alarm is included):
+
+```
+.venv\Scripts\python scripts/10_anytime_data.py         # walks with pushes at any time
+.venv\Scripts\python scripts/11a_train_anytime.py       # training and threshold
+.venv\Scripts\python scripts/11_anytime_test.py         # the test; will not overwrite the stored results without --out
+.venv\Scripts\python scripts/11_anytime_test.py --original800
+.venv\Scripts\python scripts/12_anytime_figure.py       # every number in the tables, and the figure
+.venv\Scripts\python scripts/dev_probe_alarm.py results/forecaster_anytime.pt 3.744 --rescue    # noise and unusual pushes
 ```
 
 For the sensor-fault experiment:

@@ -3,7 +3,7 @@
     python scripts/11a_train_anytime.py          # needs results/cache/anytime_*.npz from 10_anytime_data.py
 
 Writes results/forecaster_anytime.pt and results/anytime.json. Trained variants are kept in results/cache/trainer/ and
-are only trained again if the data is newer. One process, about 1 GB: the walks are mapped from disk, never loaded whole.
+are only trained again if the data is newer or the settings changed. One process, about 1 GB: the walks are mapped from disk, never loaded whole.
 train = fit, val = early stopping and choice of variant, calib = threshold only, dev = report.
 """
 import argparse
@@ -28,7 +28,7 @@ CACHE, WORK = ROOT / "results" / "cache", ROOT / "results" / "cache" / "trainer"
 ALPHA, BINS = 0.05, (1.5, 3.5, 6.0, 9.0, 13.2)
 ALPHAS = np.arange(0.02, 0.101, 0.01)    # variants are compared over a range of false-alarm rates, not at one noisy threshold
 
-# labels "push": positive only from the push that caused the fall; before it, 0, or no label if an earlier push landed less than 2 s before.
+# labels "push": positive only from the push that caused the fall; before it, 0, or no label in the last 2 s if there were earlier pushes.
 # labels "window": falls within 2 s, as in 1_forecast.py. About two thirds of those steps lie before the push, which rewards guessing when
 # a push is due. val has the same push times and cannot penalise that, so these are trained for comparison and never chosen.
 # focus: loss weight in the first 0.5 s after each push.
@@ -210,18 +210,20 @@ def saved(name, seed):
 
 
 def train_missing(runs, epochs):
-    """Train what is missing or older than the data, one network at a time. Returns the val metrics of each run."""
+    """Train what is missing, older than the data or made with other settings, one network at a time. Returns val metrics."""
     out, made = {}, max((CACHE / f"anytime_{k}.npz").stat().st_mtime for k in ("train", "val"))
     for name, seed in runs:
         path = saved(name, seed)
-        if not path.exists() or path.stat().st_mtime < made:
+        settings, log = VARIANTS[name] | {"epochs": epochs}, path.with_suffix(".json")
+        known = json.loads(log.read_text()).get("settings") if log.exists() else None
+        if not path.exists() or path.stat().st_mtime < made or known != settings:
             print(f"{name}, seed {seed}", flush=True)
             t0, val = time.time(), load("val")
             net = fit(load("train"), val, seed=seed, epochs=epochs, **VARIANTS[name])
-            m = val_metrics(scores(net, val), val) | {"train_s": time.time() - t0}
-            path.with_suffix(".json").write_text(json.dumps(m))
+            m = val_metrics(scores(net, val), val) | {"train_s": time.time() - t0, "settings": settings}
+            log.write_text(json.dumps(m))
             torch.save(net.state_dict(), path)
-        out[name, seed] = json.loads(path.with_suffix(".json").read_text())
+        out[name, seed] = json.loads(log.read_text())
     return out
 
 

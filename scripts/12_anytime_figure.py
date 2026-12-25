@@ -111,6 +111,9 @@ def verdict(S):
     for a in E6.ALARMS:
         k, n = (sum(S[kind]["alarm"][a]["false"][i] for kind in E6.SINGLE) for i in (0, 1))
         print(f"{NAMES[a][0]}: false alarms with one push, all four times together {show(rate(k, n))}")
+    for a in ("original", "retrained", "told"):
+        k, n = (sum(S[kind]["prevented"][a][i] for kind in E6.SINGLE) for i in (0, 1))
+        print(f"{NAMES[a][0]}: falls prevented with one push, all four times together {show(rate(k, n))}")
 
 
 def original800(D):
@@ -132,6 +135,24 @@ def original800(D):
               f"   warned at least 0.3 s ahead {show(r['warned'])}, median {r['median']:.2f} s")
     u, v, p = paired(up["retrained"], up["original"])
     print(f"retrained vs original: survives only with the first {u}, only with the second {v}, p={p:.1e}")
+
+
+def usual_time(D, first):
+    """The usual push time, from the sealed test and the first test's walks together."""
+    stored, rows = json.loads((ROOT / "results/rescue_fast.json").read_text())["arms"]["Walking policy alone"], []
+    for base, arms, kind in ((D["arms"]["alone"]["late@0.0"], D["arms"], "late@0.0"), (stored, first["arms"], E6.FIRST_TEST)):
+        for s, o in arms["original"][kind].items():
+            n = arms["retrained"][kind][s]
+            rows.append((base[s]["fall"], o["fall"], n["fall"], o["alarm"], n["alarm"]))
+    base, fo, fn, ao, an = np.array(rows).T
+    fell, late = base >= 0, (base >= 0) & (ao >= 0) & (an - ao >= 6)
+    print(f"\n== Usual push time, both sets together: {len(rows)} walks")
+    for a, f, al in (("original", fo, ao), ("retrained", fn, an)):
+        print(f"{NAMES[a][0]:16s} falls prevented {show(rate((fell & (f < 0)).sum(), fell.sum()))}"
+              f"   false alarms {show(rate((~fell & (al >= 0)).sum(), (~fell).sum()))}   saves {(late & (f < 0)).sum()} of the {late.sum()} falls below")
+    u, v, p = paired(fn < 0, fo < 0)
+    print(f"retrained vs original: survives only with the first {u}, only with the second {v}, p={p:.1e}")
+    print(f"the retrained alarm is earlier in {(fell & (an < ao)).sum()} of {fell.sum()} falls and at least 0.12 s later in {late.sum()}")
 
 
 def draw(S, alpha, path):
@@ -186,7 +207,9 @@ def main():
     report(S, D["alpha"])
     verdict(S)
     if a.original800.exists():
-        original800(json.loads(a.original800.read_text()))
+        first = json.loads(a.original800.read_text())
+        original800(first)
+        usual_time(D, first)
     draw(S, D["alpha"], a.out)
     print(f"\n-> {a.out}")
 

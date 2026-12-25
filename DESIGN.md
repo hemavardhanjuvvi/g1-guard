@@ -183,13 +183,77 @@ needless rescues and no falls.
 
 **A fix that did not work.** On development walks, restarting the forecaster's memory after each rescue changed nothing.
 Always reading a copy whose memory is about 2.5 s old helped late pushes by 4 to 5 points, but cost 4 points at the usual
-time and did not help pairs. The forecaster needs training on pushes at any time.
+time and did not help pairs. The forecaster needs training on pushes at any time, which is the next section.
+
+## An alarm for any time
+
+**Cause.** The forecaster was trained to answer "will it fall within 2 s?". A fall typically comes 0.6 s after the push, so
+about two thirds of the steps where the right answer is yes come *before* the push, when nothing can be seen yet. The
+only way to get those right is to guess when a push is due.
+
+**Change.** The rescue network stays as it is. The forecaster is retrained:
+
+1. *Walks.* 9,000 new ones with none to four pushes, at any time from 1.2 to 13.2 s. In a third of them the rescue network
+   helps until shortly before the last push, so the alarm also learns what a robot looks like after a rescue.
+2. *Labels.* "Yes" now starts at the push that causes the fall.
+3. *Choice and threshold.* Four variants, compared on 1,200 separate walks. The threshold comes from 1,348 other safe walks.
+
+**Test.** Written and committed before the alarm was trained, then run once: 400 new walks per condition. Three points were
+fixed in advance:
+
+| Fixed in advance | Result |
+|---|---|
+| Does it save more walks when the push comes 10 s later? | **Yes.** 80 of 173 falls prevented (46%) against 35 (20%), p < 1e-10 |
+| Is it no worse at the usual time? | **No, it is slightly worse.** 87 of 182 against 98 (p = 0.08). The first test's 800 walks agree: 145 of 351 against 167 (p = 0.02). Together 44% against 50%, p = 0.003 |
+| Do false alarms with one push stay within 5%? | **Yes.** 43 of 891 (4.8%) [3.5, 6.4] |
+
+Falls prevented by the same rescue network:
+
+| Pushes | Original alarm | **Retrained alarm** | Told of every push |
+|---|---|---|---|
+| One, usual time | 54% | 48% | 53% |
+| One, 2.5 s later | 29% | **48%** | 56% |
+| One, 5 s later | 23% | **43%** | 58% |
+| One, 10 s later | 20% | **46%** | 56% |
+| Two, 0.3 s apart | 23% | 23% | 32% |
+| Two, 1 s apart | 21% | **29%** | 41% |
+| Two, 2.5 s apart | 26% | **40%** | 47% |
+| Six, one every 2.5 s | 4% | **11%** | 21% |
+
+![Original and retrained alarm for pushes at any time](results/anytime.png)
+
+- **The timing shortcut is gone.** 92 to 93% of falls are warned at least 0.3 s ahead at every time tested. The original
+  alarm drops from 97% to 54%.
+- **The cost at the usual time comes from a few long waits.** The new alarm is earlier in 307 of 533 falls, but in 53 it
+  is at least 0.12 s later. The original alarm saves 46 of those 53, the new one 23. Expecting a push at the right moment
+  probably helped the original here.
+- **Close pushes are still hard.** With 0.3 s between them there is no gain. After two pushes both alarms exceed the 5%
+  target (9 to 19%), because the threshold is set on walks with one push.
+- **Needless rescues did little harm.** There were none in 125 minutes without pushes. The new alarm caused no fall in 891
+  safe walks with one push, and 3 in 110 with two pushes 0.3 s apart (the original: 2).
+
+**Where the new alarm fails.** Conditions neither alarm was trained on, 150 development walks each. False alarms in safe
+walks, and falls that the rescue then caused:
+
+| Condition | Original alarm | New alarm | Falls caused, new alarm |
+|---|---|---|---|
+| As in training | 5 of 73 (7%) | 2 of 73 (3%) | 0 |
+| All sensors at 4x noise | 4 of 68 (6%) | **66 of 68 (97%)** | 3 |
+| Very short push (0.02 s) | 23 of 69 (33%) | **51 of 69 (74%)** | 1 |
+| Push 0.35 m higher up | 16 of 32 (50%) | 18 of 32 (56%) | 1 |
+
+With noisy sensors it usually sounds before any push. It probably reacts to the size of a sudden jolt: a short push of
+the same strength is a sharper jolt, and noise looks like many small ones.
+
+**Which one to use.** The new alarm if pushes can come at any time and the sensors are healthy. The original if the sensors
+may be noisy. No alarm here does both.
 
 ## Keeping the guarantee when sensors degrade
 
 **Idea.** The robot can measure its own sensor noise without ground truth, because its signals over-determine its
 motion: gravity must rotate as the gyro says, and joint angles must integrate joint speeds. What does not add up is
-noise. The alarm threshold then follows that estimate. The forecaster and the rescue planner are unchanged.
+noise. The alarm threshold then follows that estimate. The original forecaster and the rescue planner are unchanged; the
+retrained forecaster of the previous section has not been combined with this.
 
 1. *Noise monitor.* Four channels (gravity, gyro, joint angle, joint speed), using only past samples. Two half-second
    medians in a row, so that a push is not mistaken for a bad sensor.
@@ -261,7 +325,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 - The fast network copies a planner that knows only this simulator, and it was trained on pushes like those in the test.
   It has no safety check of its own on an unfamiliar state.
 - Simulation only, one robot, one walking policy, flat ground, pushes to the trunk only.
-- The alarm is late for pushes that come later in a walk than in training (see above).
+- No alarm here is good at everything: the original is late for pushes later in a walk, and the retrained one gives false
+  alarms with noisy sensors and very short pushes (see above).
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
 - The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
@@ -270,8 +335,9 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **Retrain the forecaster on pushes at any time, and on several per walk**, then recalibrate it. The rescue network
-   already copes, so this alone could bring late pushes from 19% back towards 50%.
+1. **One alarm for all conditions.** Train on pushes at any time together with sensor noise and pushes of other lengths and
+   heights, then fit the noise-dependent threshold to it. A cheaper step first: let the noise monitor switch between the
+   two alarms.
 2. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
    whether the robot stays up.
 3. **Get information back from noisy sensors.** Retrain the forecaster on noisy data and give it the noise estimate, so

@@ -1,4 +1,4 @@
-"""The test of the retrained alarm (scripts 11 and 12): bookkeeping, and arms that must agree. Needs no retrained files."""
+"""The retrained alarm: its training labels (script 11a), and the bookkeeping of its test (scripts 11 and 12). Needs no retrained files."""
 import importlib
 import json
 import sys
@@ -138,3 +138,41 @@ def test_being_told_of_no_push_changes_nothing(standin, monkeypatch):
     monkeypatch.setattr(E6.E5, "scenario", lambda seed, kind: (scenario(seed, kind)[0], 200))     # short is enough: 4 s, "push" at 3 s
     told, alone = (E6.trial((arm, SEED, "none"))[3] for arm in ("told", "alone"))
     assert told["rescues"] == [] and told["alarm"] == -1 and told["fall"] == alone["fall"] == -1
+
+
+def test_training_labels_start_at_the_push():
+    """The original labels began up to 2 s before the fall, mostly before the push, and taught the network to guess push times."""
+    T = importlib.import_module("11a_train_anytime")
+    valid = np.ones((4, 300), bool)
+    valid[2, :120] = False                                                       # helped until step 120
+    d = {"valid": valid, "fall": np.array([200, 200, 200, -1]), "end": np.array([200, 200, 200, 250]),
+         "pushes": [[150], [100, 180], [150], [150]]}
+    y, w = T.targets(d, "push", focus=4.0)
+    assert np.flatnonzero(y[0]).tolist() == list(range(150, 200)) and not y[3].any()
+    assert np.flatnonzero(y[1]).tolist() == list(range(180, 200)) and not w[1, 100:180].any()    # which push was it? no label
+    assert (w[0, 149], w[0, 150], w[0, 174], w[0, 175]) == (1, 4, 4, 1)
+    assert not w[:, :50].any() and not w[2, :120].any() and not w[:3, 200:].any() and not w[3, 250:].any()
+
+
+def test_padding_after_a_walk_never_scores():
+    T = importlib.import_module("11a_train_anytime")
+    d = {"valid": np.ones((3, 80), bool), "end": np.array([30, 80, 55]), "obs": np.zeros((3, 80, 47), np.float16)}
+    s = T.scores(T.F.GRUForecaster().eval(), d)
+    assert [int(np.isfinite(r).sum()) for r in s] == [30, 80, 55] and np.isneginf(s[0, 30:]).all()
+
+
+def test_networks_are_trained_again_when_settings_change(monkeypatch):
+    T, fits = importlib.import_module("11a_train_anytime"), []
+    name = "scratch, push labels, focus"
+    with tempfile.TemporaryDirectory() as d:
+        for f in ("anytime_train.npz", "anytime_val.npz"):
+            (Path(d) / f).touch()
+        for k, v in {"CACHE": Path(d), "WORK": Path(d), "load": lambda split: None, "scores": lambda *a: None,
+                     "val_metrics": lambda *a: {"delay": 1.0}, "fit": lambda *a, **k: fits.append(k) or T.F.GRUForecaster()}.items():
+            monkeypatch.setattr(T, k, v)
+        for epochs in (14, 14, 3, 3):
+            T.train_missing([(name, 0)], epochs)
+        assert [f["epochs"] for f in fits] == [14, 3]
+        monkeypatch.setitem(T.VARIANTS, name, T.VARIANTS[name] | {"focus": 2.0})
+        T.train_missing([(name, 0)], 3)
+    assert len(fits) == 3
