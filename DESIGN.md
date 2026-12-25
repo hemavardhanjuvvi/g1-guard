@@ -319,6 +319,43 @@ anything for brief and high pushes. Those happen with healthy sensors, so a nois
 - *It only triggers this rescue:* still the any-time alarm, which prevented the most falls under noise, at the price of 9 falls
   caused in 205 safe walks at noise x4 (the switch: 1).
 
+## Noticing sudden noise in one step
+
+**Problem.** The noise monitor takes two half-second medians, so it needs about half a second to notice new noise. Most of the
+switch's false alarms came within 0.4 s of the noise starting, while the any-time forecaster was still in charge.
+
+**Method.** A second check looks at the current control step only: does gravity turn as the gyro says, and do the joint angles move
+as the joint speeds say? If either contradiction exceeds 2.3 times its normal size, the forecasters trained on noise take over at
+once. A push hardly triggers it, because it moves both sides together. The networks and offsets are unchanged. Calibration
+added a fifth condition, noise x4 that starts during the walk; the threshold stayed the same (0.19), set by noise x2.
+
+**Test.** Three criteria committed beforehand, run once: 400 new walks per condition, fast rescue network.
+
+| Condition | False alarms, safe walks: original | any-time | switch | with quick check | Falls prevented: original | any-time | switch | with quick check |
+|---|---|---|---|---|---|---|---|---|
+| Usual | 4.1% | 6.8% | 5.9% | **5.4%** | 27% | 48% | 46% | **46%** |
+| Noise x1.5 | 2.7% | 8.1% | 3.2% | **3.2%** | 26% | 43% | 39% | **39%** |
+| Noise x2 | 2.7% | 16% | 3.6% | **3.6%** | 23% | 47% | 37% | **37%** |
+| Noise x4 | 9.5% | 100% | 5.2% | **5.2%** | 19% | 43% | 26% | **26%** |
+| Sudden x4 | 8.0% | 97% | 33% | **5.7%** | 28% | 45% | 30% | **30%** |
+| *Not calibrated:* sudden x2 | 2.3% | 16% | 3.2% | **2.7%** | 27% | 48% | 39% | **39%** |
+| Sudden x4, IMU only | 8.4% | 96% | 26% | **9.8%** | 24% | 47% | 31% | **30%** |
+| Sudden x4, joint sensors only | 3.6% | 13% | 5.9% | **5.0%** | 24% | 48% | 43% | **42%** |
+
+1. *False alarms at most 5% in each calibrated condition:* **not met** as written: 5.4%, 3.2%, 3.6%, 5.2% and 5.7%. All five
+   intervals include 5% (the widest reaches 9.7%). The guarantee is an average over calibration sets and new walks, and a sample
+   of about 215 safe walks lands above 5% often even when it holds, so the criterion was too strict for this sample size.
+   I should have allowed for that beforehand and did not, so it stands as a miss.
+2. *Sudden x4: survival better than without the quick check:* **not met** (10 walks better, 5 worse, p = 0.30).
+3. *Usual: survival not worse than without it:* **met** (3 better, 3 worse).
+
+**What it means.** The quick check removes false alarms, from 33% to 5.7% with sudden noise, and warns of 78% of falls 0.3 s ahead
+instead of 61%. It does not save more robots: the needless rescues it avoids were nearly harmless, though they caused 4 falls and
+it caused none. Noise in the IMU alone still gives 9.8%, above the 4.8% seen on development walks.
+
+**Which one to use now.** Where the previous section says the switch, use it with the quick check (`load_switch(results,
+"switch_sudden.json")`): it was no worse in any condition tested. The other advice there is unchanged.
+
 ## Keeping the guarantee when sensors degrade
 
 **Idea.** The robot can measure its own sensor noise without ground truth, because its signals over-determine its
@@ -398,7 +435,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 - Simulation only, one robot, one walking policy, flat ground, pushes to the trunk only.
 - No alarm here is good at everything: the original is late for pushes later in a walk, the any-time alarm gives false
   alarms with noisy sensors and unusual pushes, and the robust alarm keeps false alarms low but prevents fewer falls. The switch
-  joins the last two, but gives false alarms with very short or high pushes and when noise starts suddenly.
+  joins the last two, but gives false alarms with very short or high pushes, and in about 1 safe walk in 10 when the IMU alone
+  suddenly becomes noisy.
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
 - The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
@@ -407,8 +445,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **Close the switch's gaps.** A quicker noise estimate, so that the any-time forecaster is dropped before sudden noise
-   reaches it, and a retrained any-time forecaster that knows short and high pushes. This needs new test walks.
+1. **Close the switch's last gap.** Retrain the any-time forecaster on short and high pushes. Calibrate for less than 5%, so that
+   a test of a few hundred walks can confirm it. This needs new test walks.
 2. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
    whether the robot stays up.
 3. **Get information back from noisy sensors.** Training on noisy data was not enough. Next: give the forecaster the noise
