@@ -356,6 +356,52 @@ it caused none. Noise in the IMU alone still gives 9.8%, above the 4.8% seen on 
 **Which one to use now.** Where the previous section says the switch, use it with the quick check (`load_switch(results,
 "switch_sudden.json")`): it was no worse in any condition tested. The other advice there is unchanged.
 
+## Short and high pushes
+
+**Problem.** With healthy sensors the switch relies on the any-time forecaster, trained on pushes of one length and height. Very
+short pushes gave false alarms in 67% of safe walks and high ones in 42%.
+
+**Method.** Three forecasters were retrained on 12,000 walks with varied push length and height; their mean replaces the any-time
+forecaster. On development walks that was not enough: right after a very short push the robot moves as if a longer push were still
+going on, so the score jumps and then settles. The score must therefore stay high for a few control steps before it counts. High
+pushes need a much stricter threshold, so two versions were frozen:
+
+- *Early* (3 steps, 0.06 s): calibrated on usual pushes, all noise conditions and short pushes, but not on high pushes.
+- *Strict* (2 steps, 0.04 s): calibrated on high pushes too.
+
+**Test.** Four criteria committed beforehand, run once: 400 new walks per condition, fast rescue network. "Current" is the switch
+with the quick check, "robust" the most cautious alarm.
+
+| Condition | False alarms, safe walks: robust | current | early | strict | Falls prevented: robust | current | early | strict |
+|---|---|---|---|---|---|---|---|---|
+| Usual | 0.9% | 3.1% | **2.2%** | **1.3%** | 24% | 46% | **38%** | **32%** |
+| Noise x1.5 | 2.6% | 6.6% | **6.6%** | **6.1%** | 20% | 37% | **37%** | **34%** |
+| Noise x2 | 1.8% | 5.3% | **5.3%** | **4.8%** | 16% | 34% | **35%** | **33%** |
+| Noise x4 | 1.9% | 3.4% | **3.4%** | **3.4%** | 17% | 26% | **26%** | **22%** |
+| Sudden x4 | 1.4% | 5.3% | **4.3%** | **3.8%** | 19% | 31% | **28%** | **25%** |
+| Short pushes | 0.5% | 68% | **2.7%** | **0.5%** | 25% | 43% | **36%** | **28%** |
+| High pushes | 8.4% | 53% | **18%** (not calibrated) | **8.4%** | 7% | 13% | **10%** | **8%** |
+| *Not calibrated:* long pushes | 0.4% | 0.4% | **0.0%** | **0.0%** | 24% | 29% | **33%** | **26%** |
+
+1. *No calibrated condition significantly above 5% false alarms:* **met**, but weakly for the strict version with high pushes:
+   10 of 119 safe walks (8.4%, interval 4.1% to 14.9%, p = 0.08). So few high-push walks are safe that this does not show the rate
+   is at most 5%, and development walks also gave 8.1%. Do not rely on 5% there.
+2. *Fewer false alarms than the current switch:* **met**, with short pushes for both versions and with high pushes for the strict
+   one (all p < 0.001).
+3. *Usual: strict prevents more falls than the robust alarm:* **met** (23 walks better, 9 worse, p = 0.02).
+4. *Usual: early survives no less than the current switch:* **not met** (8 better, 23 worse, p = 0.01).
+
+**What it means.** The false alarms with short pushes are gone, and early still prevents 36% of falls there. The price is paid with
+usual pushes: 38% of falls prevented instead of 46%, because the alarm comes later. Needless rescues are nearly harmless in this
+simulator, so the current switch still keeps the most robots standing in most conditions. High pushes remain hard for every alarm:
+at most 13% of those falls are prevented.
+
+**Which one to use now.**
+- A false alarm costs little, or pushes are the usual kind: the current switch (`switch_sudden.json`).
+- A false alarm costs something and short pushes can happen: early (`load_switch(results, "switch_early.json")`).
+- High pushes can happen too: strict (`"switch_strict.json"`). It was not measurably better than the robust alarm with short or high
+  pushes, but it was in every other calibrated condition.
+
 ## Keeping the guarantee when sensors degrade
 
 **Idea.** The robot can measure its own sensor noise without ground truth, because its signals over-determine its
@@ -435,8 +481,9 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 - Simulation only, one robot, one walking policy, flat ground, pushes to the trunk only.
 - No alarm here is good at everything: the original is late for pushes later in a walk, the any-time alarm gives false
   alarms with noisy sensors and unusual pushes, and the robust alarm keeps false alarms low but prevents fewer falls. The switch
-  joins the last two, but gives false alarms with very short or high pushes, and in about 1 safe walk in 10 when the IMU alone
-  suddenly becomes noisy.
+  joins the last two, but gives false alarms in about 1 safe walk in 10 when the IMU alone suddenly becomes noisy, and in most
+  safe walks with very short or high pushes. The early and strict versions fix that for short pushes, but prevent fewer falls with
+  usual ones. With high pushes even the strict one gives 8.4%, and few falls are prevented.
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
 - The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
@@ -445,8 +492,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **Close the switch's last gap.** Retrain the any-time forecaster on short and high pushes. Calibrate for less than 5%, so that
-   a test of a few hundred walks can confirm it. This needs new test walks.
+1. **Win back the early warning.** Waiting a few steps is what costs falls with usual pushes. Start the rescue at once but let it be
+   cancelled if the score settles, or wait only when the push looks short. This needs new test walks.
 2. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
    whether the robot stays up.
 3. **Get information back from noisy sensors.** Training on noisy data was not enough. Next: give the forecaster the noise

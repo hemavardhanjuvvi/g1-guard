@@ -23,12 +23,18 @@ needs healthy sensors. At 4 times the normal sensor noise it sounds in almost ev
 the sensors are healthy and alarms trained on noisy sensors otherwise. False alarms stay at 2.8% to 4.9% of safe walks from normal
 to 4 times the normal noise. It prevents 42% of falls with healthy sensors (original 26% on the same walks) and 25% at 4 times the
 noise, no more than the original (24%), which gives false alarms in 14% there. Very short and high pushes
-still cause false alarms in 42% to 67% of safe walks. See "Switching alarms when the sensors get noisy" in [DESIGN.md](DESIGN.md).
+cause false alarms in 42% to 67% of safe walks; the next versions address that. See "Switching alarms when the sensors get noisy" in [DESIGN.md](DESIGN.md).
 
 **Noise that starts suddenly** used to cause false alarms in 33% of safe walks. A check that notices it within one control step
 (0.02 s) brings that to 5.7%, or 9.8% if only the IMU fails. It does not prevent more falls. In that second test, false alarms in the
 calibrated conditions were 3.2% to 5.7%, so the 5% target was narrowly missed in three of five. See "Noticing sudden noise in one
 step" in [DESIGN.md](DESIGN.md).
+
+**Very short and high pushes.** Two retrained versions wait 0.04 to 0.06 s before they trust the alarm. On new walks with very
+short pushes, false alarms fell from 68% to 2.7% (early version) and 0.5% (strict version). With high pushes the strict version gives
+8.4% instead of 53%, still not shown to be within 5%. The price is a later warning: with usual pushes they prevent 38% and 32% of
+falls, where the switch above prevents 46%. So use them when a false alarm is costly. See "Short and high pushes" in
+[DESIGN.md](DESIGN.md).
 
 **The most cautious alarm** holds in those cases too. Trained on noisy sensors and on short, long, high and low pushes, it gives
 false alarms in 0.4% to 4.3% of safe walks in every condition tested. But it warns later: with usual pushes it prevents 25% of
@@ -96,6 +102,9 @@ For the alarm that switches with the sensor noise (needs the walks and networks 
 .venv\Scripts\python scripts/10_anytime_data.py --set sudden
 .venv\Scripts\python scripts/14_noise_threshold.py --sudden    # quick checks compared; --freeze-sudden: writes the chosen one
 .venv\Scripts\python scripts/16_sudden_test.py --analyse       # reprints the stored test
+.venv\Scripts\python scripts/10_anytime_data.py --set pushes
+.venv\Scripts\python scripts/17_odd_pushes.py                  # trains and compares; --freeze: writes the early and strict versions
+.venv\Scripts\python scripts/18_odd_pushes_test.py --analyse   # reprints the stored test
 ```
 
 For the sensor-fault experiment:
