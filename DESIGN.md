@@ -25,7 +25,7 @@ for learned policies is one of the busiest topics on arXiv this year.
 Neither conformal alarms nor humanoid fall prediction is new by itself. The contribution to defend is the
 combination: a per-trial false-alarm guarantee, tied to a rescue that keeps the *existing* policy in the
 loop, and a measurement of how much each 100 ms of warning is worth. This comparison comes from reading
-five papers, not from a systematic review. Do that review before claiming novelty to a lab.
+five papers, not from a systematic review.
 
 ## Method
 
@@ -48,6 +48,8 @@ every rollout, so candidates are natural variations on trained behaviour. The pl
 deliberately wrong: it does not know the payload, the friction, or that a push is under way.
 
 ## Results
+
+![Results of the first version on held-out trials](results/results.png)
 
 3,000 held-out trials for forecasting; 800 of those for the closed loop, with every arm facing the same
 trials. Thresholds are set for 5% false alarms. Brackets are 95% intervals.
@@ -546,6 +548,5 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 3. **Get information back from noisy sensors.** Training on noisy data was not enough. Next: give the forecaster the noise
    estimate as an input.
 4. **Widen the test.** 29-joint G1 with arms, uneven ground, a second walking policy.
-5. **Link to human balance.** Compare the planner's chosen foot placements with human reactive stepping. This
-   connects directly to the walking and foot-placement research, and few robotics groups could do it.
+5. **Link to human balance.** Compare the planner's chosen foot placements with human reactive stepping.
 6. **Hardware**, with a lab that has a G1. The forecaster needs only signals the robot already has.
