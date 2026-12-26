@@ -76,3 +76,7 @@ python -m venv .venv
 
 Robot model and pretrained policy: [unitreerobotics/unitree_rl_gym](https://github.com/unitreerobotics/unitree_rl_gym)
 at commit `276801e`, BSD-3-Clause, licence in `assets/g1/LICENSE`.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The files in `assets/g1` are Unitree's and keep their own BSD-3-Clause licence.
