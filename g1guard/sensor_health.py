@@ -170,20 +170,36 @@ class SwitchAlarm:
         return self.score(obs) > self.threshold
 
 
+class Held:
+    """Mean score of several forecasters, and of that the lowest of the last ``hold`` steps: it must stay high to count.
+
+    Right after a very short push the robot looks as if a longer push were still going on. The score jumps, then settles.
+    """
+
+    def __init__(self, forecasters, hold=1):
+        self.forecasters, self.recent = forecasters, deque(maxlen=hold)
+
+    def __call__(self, obs):
+        self.recent.append(float(np.mean([f(obs) for f in self.forecasters])))
+        return min(self.recent) if len(self.recent) == self.recent.maxlen else -np.inf
+
+
 def load_switch(results, settings="switch.json"):
-    """A function that builds a fresh SwitchAlarm from the files in ``results``. switch_sudden.json also reacts to sudden noise."""
+    """A function that builds a fresh SwitchAlarm from the files in ``results``. switch_sudden.json also reacts to sudden noise;
+    switch_early.json and switch_strict.json also know short pushes, and the strict one high pushes."""
     import json
     from pathlib import Path
     import torch
     from .forecaster import GRUForecaster, OnlineForecaster
     results = Path(results)
-    c, states = json.loads((results / settings).read_text()), torch.load(results / "forecaster_switch.pt")
+    c = json.loads((results / settings).read_text())
+    states = torch.load(results / c.get("networks", "forecaster_switch.pt"))
     nets = {}
     for name, state in states.items():
         nets[name] = GRUForecaster().eval()
         nets[name].load_state_dict(state)
     shift = ThresholdShift(c["anchors"], c["shifts"], c["gate"])
-    quick = nets.pop("any-time")
-    return lambda: SwitchAlarm(OnlineForecaster(quick), [OnlineForecaster(n) for n in nets.values()], shift, c["gate"],
+    quick = [nets.pop(k) for k in c.get("quick", ["any-time"])]
+    return lambda: SwitchAlarm(Held([OnlineForecaster(n) for n in quick], c.get("hold_quick", 1)), [OnlineForecaster(n) for n in nets.values()], shift, c["gate"],
                                c["quick_offset"], c["steady_offset"], c["threshold"],
                                [np.inf if x is None else x for x in c.get("sudden", [None] * 4)])

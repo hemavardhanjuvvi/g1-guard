@@ -308,3 +308,11 @@ def test_sudden_noise_silences_the_quick_alarm_at_once():
     slow, quick = make(None), make(limit)
     a, b = ([alarm(k, o) for k, o in enumerate(x)] for alarm in (slow, quick))
     assert a[149] and b[149] and a[150] and not any(b[150:])
+
+
+def test_held_score_ignores_a_short_jump():
+    from g1guard.sensor_health import Held
+    s = [0.0, 0.0, 9.0, 9.0, 0.0, 9.0, 9.0, 9.0]
+    a, b = iter(s), iter([x + 2 for x in s])
+    held = Held([lambda o: next(a), lambda o: next(b)], hold=3)
+    assert [held(None) for _ in s] == [-np.inf, -np.inf, 1, 1, 1, 1, 1, 10]
