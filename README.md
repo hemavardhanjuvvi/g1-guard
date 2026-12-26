@@ -19,7 +19,13 @@ there, and between 43% and 48% at every time tested.
 needs healthy sensors. At 4 times the normal sensor noise it sounds in almost every walk. See "An alarm for any time" in
 [DESIGN.md](DESIGN.md).
 
-**Best so far: switch alarms when the sensors get noisy.** The robot measures its own sensor noise, uses the any-time alarm while
+**Best so far: start at once, cancel if it settles.** The robot begins a rescue at the first sign of trouble and takes it back
+within half a second unless a second, stricter alarm confirms it. On new walks it prevents 57% of falls with usual pushes (46% with the
+switch below) and 50% at 4 times the normal sensor noise (28%). Confirmed false alarms are 1.8% to 4.4% of safe walks in all six
+calibrated conditions, very short pushes included. The price: brief unneeded corrections in 32% to 83% of safe walks. High pushes
+remain unsolved (14% of falls prevented, 16% false alarms). See "Start at once, cancel if it settles" in [DESIGN.md](DESIGN.md).
+
+**Switching alarms when the sensors get noisy.** The robot measures its own sensor noise, uses the any-time alarm while
 the sensors are healthy and alarms trained on noisy sensors otherwise. False alarms stay at 2.8% to 4.9% of safe walks from normal
 to 4 times the normal noise. It prevents 42% of falls with healthy sensors (original 26% on the same walks) and 25% at 4 times the
 noise, no more than the original (24%), which gives false alarms in 14% there. Very short and high pushes
@@ -105,6 +111,8 @@ For the alarm that switches with the sensor noise (needs the walks and networks 
 .venv\Scripts\python scripts/10_anytime_data.py --set pushes
 .venv\Scripts\python scripts/17_odd_pushes.py                  # trains and compares; --freeze: writes the early and strict versions
 .venv\Scripts\python scripts/18_odd_pushes_test.py --analyse   # reprints the stored test
+.venv\Scripts\python scripts/19_cancel_rescue.py               # cancellable rescues compared; --calibrate m3-q5-t25: writes the chosen one
+.venv\Scripts\python scripts/20_cancel_test.py --analyse       # reprints the stored test
 ```
 
 For the sensor-fault experiment:

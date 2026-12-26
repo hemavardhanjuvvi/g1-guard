@@ -402,6 +402,51 @@ at most 13% of those falls are prevented.
 - High pushes can happen too: strict (`"switch_strict.json"`). It was not measurably better than the robust alarm with short or high
   pushes, but it was in every other calibrated condition.
 
+## Start at once, cancel if it settles
+
+**Problem.** Every earlier alarm had to choose: early warnings with false alarms, or few false alarms and late rescues. But starting
+a rescue costs almost nothing in this simulator. What is costly is acting on a false alarm: stopping the robot, calling a person.
+
+**Method.** Two stages. A *tentative* rescue starts when the current switch comes within 3 units of alarming, much earlier than
+before. The early switch of the previous section must *confirm* it. Without confirmation it is cancelled after 5 quiet steps
+(0.1 s) or 25 steps (0.5 s) at most, and the walk goes on. No network was retrained.
+
+**Calibration.** A tentative rescue changes the motion, so thresholds from unaided walks no longer apply. But a walk is identical up
+to its first confirmation whatever the confirmation threshold is. So the calibration walks ran with tentative rescues and no
+confirmation at all, and the peak confirmation score of the unaided-safe ones gives the usual conformal threshold: about 740 to 820
+safe walks in each of six conditions, largest threshold taken (0.42, set by noise x4). The guarantee covers confirmed rescues on
+walks that are safe unaided, not tentative ones.
+
+**Choice.** Of nine designs on development walks, a larger margin prevented more falls up to 3 units, and no more at 4.
+
+**Test.** Four criteria committed beforehand, run once: 400 new walks per condition, fast rescue network. A false alarm is a
+confirmed rescue on a walk that is safe unaided; for the other two, every rescue is confirmed.
+
+| Condition | False alarms: current | early | **cancel** | Falls prevented: current | early | **cancel** | Safe walks with a tentative start | Needless help per safe walk |
+|---|---|---|---|---|---|---|---|---|
+| Usual | 4.0% | 3.5% | **1.8%** | 46% | 46% | **57%** | 32% | 0.08 s |
+| Noise x1.5 | 3.5% | 3.5% | **4.4%** | 45% | 44% | **58%** | 49% | 0.15 s |
+| Noise x2 | 4.9% | 4.9% | **4.0%** | 38% | 37% | **55%** | 50% | 0.13 s |
+| Noise x4 | 3.0% | 3.0% | **3.4%** | 28% | 29% | **50%** | 63% | 0.17 s |
+| Sudden x4 | 2.9% | 1.9% | **2.4%** | 31% | 30% | **49%** | 63% | 0.16 s |
+| Short pushes | 63% | 4.7% | **3.8%** | 49% | 37% | **53%** | 83% | 0.19 s |
+| *Not calibrated:* high pushes | 43% | 13% | **16%** | 11% | 12% | **14%** | 78% | 0.33 s |
+
+1. *No calibrated condition significantly above 5% confirmed false alarms:* **met** (1.8% to 4.4%, all measured rates below 5%).
+2. *Usual: more walks survive than with the current switch:* **met** (28 better, 10 worse, p = 0.005).
+3. *Short pushes: fewer false alarms than the current switch* **met** (p < 0.001), *and survival not worse* **met** (10 better,
+   4 worse, p = 0.18).
+4. *No condition with worse survival than the current switch:* **met**. It was significantly better in all but short pushes.
+
+**What it means.** The gain is largest with noisy sensors, where alarms had to be cautious: 50% of falls prevented instead of 28% at
+4 times the noise. The price is many small corrections nobody needed, in 32% to 83% of safe walks. They caused 13 falls in about
+1,400 safe walks over the seven conditions, the current switch 6. On hardware such corrections may cost more than here, and that has
+not been tested. Cancelling was not compared with the same early start without cancelling, so the test does not say that cancelling itself
+saves robots, only that the whole scheme does so with few confirmed alarms. High pushes remain unsolved.
+
+**Which one to use now.** This one (`load_two_stage(results)`, passed to `run_supervised(tentative=...)`), unless brief
+unneeded corrections are unacceptable. Then the advice of the previous section holds.
+
 ## Keeping the guarantee when sensors degrade
 
 **Idea.** The robot can measure its own sensor noise without ground truth, because its signals over-determine its
@@ -484,6 +529,8 @@ planner's random stream was made independent of the scenario's. All closed-loop 
   joins the last two, but gives false alarms in about 1 safe walk in 10 when the IMU alone suddenly becomes noisy, and in most
   safe walks with very short or high pushes. The early and strict versions fix that for short pushes, but prevent fewer falls with
   usual ones. With high pushes even the strict one gives 8.4%, and few falls are prevented.
+- The cancellable rescue avoids most of that choice, but it makes brief corrections in 32% to 83% of safe walks. They are cheap in
+  this simulator; on a real robot nobody knows yet. With high pushes 16% of safe walks get a confirmed false alarm.
 - The arms are rigid in this model, so arm swing and bracing, which matter for real falls, are absent.
 - Impact numbers depend on MuJoCo's contact model. Use them for comparison only.
 - The rescue planner uses base height and velocity, with simulated estimator noise. On hardware, estimation is
@@ -492,9 +539,9 @@ planner's random stream was made independent of the scenario's. All closed-loop 
 
 ## Next steps, in order
 
-1. **Win back the early warning.** Waiting a few steps is what costs falls with usual pushes. Start the rescue at once but let it be
-   cancelled if the score settles, or wait only when the push looks short. This needs new test walks.
-2. **Close the gap to the teacher** (48% against 57%): more rounds of correction, then fine-tuning directly on
+1. **High pushes.** At most 14% of these falls are prevented, whatever the alarm, so the rescue is the bottleneck there. Train the
+   rescue network on them.
+2. **Close the gap to the teacher** (48% against 57%, original alarm, pushes at 3 s): more rounds of correction, then fine-tuning directly on
    whether the robot stays up.
 3. **Get information back from noisy sensors.** Training on noisy data was not enough. Next: give the forecaster the noise
    estimate as an input.
