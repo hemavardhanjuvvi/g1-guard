@@ -20,19 +20,26 @@ class Result:
     fall: int = -1            # step of the fall, or -1
     alarm: int = -1           # step of the first alarm, or -1
     brace: int = -1
+    confirmed: int = -1       # step at which a rescue was first confirmed, or -1 (only with ``tentative``)
+    cancelled: int = 0        # tentative rescues taken back
+    helped: int = 0           # steps under rescue control before any fall
     head_speed: float = np.nan  # m/s when the trunk first hits the floor
     trunk_force: float = np.nan  # peak N on the trunk
 
 
 def run_supervised(sim: G1Sim, alarm_fn, planner: RescuePlanner | None, brace=False,
-                   latency=0, predict=False, steps=330, on_step=None, replan=REPLAN) -> Result:
+                   latency=0, predict=False, steps=330, on_step=None, replan=REPLAN, tentative=None) -> Result:
     """``alarm_fn(step, obs) -> bool``. ``latency`` delays each plan by that many steps;
-    ``predict`` makes the planner account for that delay. ``replan``: steps between plans."""
+    ``predict`` makes the planner account for that delay. ``replan``: steps between plans.
+
+    ``tentative=(longest, quiet)``: ``alarm_fn`` returns 0, 1 (perhaps) or 2 (sure). A 1 starts a rescue at once, but only
+    tentatively: it is cancelled after ``quiet`` steps at 0, or after ``longest`` steps without a 2. A new tentative rescue
+    then needs a 0 first. A 2 confirms the rescue, which from then on runs like any other."""
     if not 0 <= latency <= replan:
         raise ValueError(f"latency must be 0..{replan} steps: plans are computed one at a time")
     res, nominal = Result(), np.array(sim.sc.cmd, float)
     mode, plan, pending, calm, started, hopeless, q_brace = "walk", None, None, 0, -1, 0, None
-    speed = 0.0
+    speed, sure, armed = 0.0, True, True
     for k in range(steps + 75):                  # up to 1.5 s extra to record the impact
         if k >= steps and res.fall < 0:
             break
@@ -45,15 +52,27 @@ def run_supervised(sim: G1Sim, alarm_fn, planner: RescuePlanner | None, brace=Fa
         alarm = res.fall < 0 and k >= START and raised
         if alarm and res.alarm < 0:
             res.alarm = k
-        if mode == "walk" and alarm and planner:
+        certain = alarm and (tentative is None or raised >= 2)
+        armed = armed or not alarm
+        if certain and tentative and res.confirmed < 0:
+            res.confirmed = k
+        if mode == "walk" and planner and (certain or alarm and armed):
+            sure = certain
             mode, started, plan, pending, calm, hopeless = "rescue", k, None, None, 0, 0
         elif mode == "rescue":
             calm = 0 if alarm else calm + 1
-            if k - started >= MIN_ACTIVE and calm >= CALM:
+            if not sure and certain:
+                sure = True
+            if not sure:
+                if calm >= tentative[1] or k - started >= tentative[0]:
+                    mode, plan, armed = "walk", None, not alarm
+                    res.cancelled += 1
+            elif k - started >= MIN_ACTIVE and calm >= CALM:
                 mode, plan = "walk", None
 
         override = None
         if mode == "rescue" and res.fall < 0:
+            res.helped += 1
             if pending and k >= pending[0]:      # adopt a finished plan before starting the next
                 plan, pending = pending[1], None
             if (k - started) % replan == 0:

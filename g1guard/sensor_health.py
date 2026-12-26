@@ -184,6 +184,35 @@ class Held:
         return min(self.recent) if len(self.recent) == self.recent.maxlen else -np.inf
 
 
+class TwoStageAlarm:
+    """For ``run_supervised(tentative=...)``: 2 when ``sure`` alarms, else 1 when ``early`` comes within ``margin`` of alarming.
+
+    ``threshold`` replaces the one of ``sure``. It has to be calibrated on walks with tentative rescues, which change the motion:
+    a walk is the same up to its first confirmation whatever the threshold, so the peak of ``sure`` on walks where nothing is ever
+    confirmed (threshold infinite) gives the usual conformal guarantee.
+    """
+
+    def __init__(self, early, sure, margin=0.0, threshold=None):
+        self.early, self.sure, self.margin = early, sure, margin
+        self.threshold = sure.threshold if threshold is None else threshold
+        self.peak = -np.inf
+
+    def __call__(self, k, obs):
+        early, sure = self.early.score(obs), self.sure.score(obs)
+        if k >= START:
+            self.peak = max(self.peak, sure)
+        return 2 if sure > self.threshold else int(early > self.early.threshold - self.margin)
+
+
+def load_two_stage(results, settings="cancel.json"):
+    """(function that builds a fresh TwoStageAlarm, value for ``run_supervised(tentative=...)``)."""
+    import json
+    from pathlib import Path
+    c = json.loads((Path(results) / settings).read_text())
+    early, sure = load_switch(results, c["early"]), load_switch(results, c["sure"])
+    return lambda: TwoStageAlarm(early(), sure(), c["margin"], c["threshold"]), (c["longest"], c["quiet"])
+
+
 def load_switch(results, settings="switch.json"):
     """A function that builds a fresh SwitchAlarm from the files in ``results``. switch_sudden.json also reacts to sudden noise;
     switch_early.json and switch_strict.json also know short pushes, and the strict one high pushes."""

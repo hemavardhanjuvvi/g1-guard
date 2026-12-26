@@ -316,3 +316,29 @@ def test_held_score_ignores_a_short_jump():
     a, b = iter(s), iter([x + 2 for x in s])
     held = Held([lambda o: next(a), lambda o: next(b)], hold=3)
     assert [held(None) for _ in s] == [-np.inf, -np.inf, 1, 1, 1, 1, 1, 10]
+
+
+def test_tentative_rescue_is_cancelled_or_confirmed():
+    from dataclasses import replace
+    from g1guard.rescue import BIAS_JOINTS, Plan, RescuePlanner
+    from g1guard.supervisor import run_supervised
+
+    class Still:                                   # a planner that changes nothing
+        targets = staticmethod(RescuePlanner.targets)
+
+        def plan(self, *a, **k):
+            return Plan(np.r_[0.5, np.zeros(3 + len(BIAS_JOINTS))], True, 1.0)
+
+    def go(levels, tentative=(25, 5)):
+        modes = []
+        sc = replace(sample_scenario(1), push_impulse=0.0)
+        r = run_supervised(G1Sim(sc), lambda k, o: levels(k), Still(), steps=150, tentative=tentative, on_step=lambda s, k, m: modes.append(m == "rescue"))
+        return r, np.flatnonzero(modes)
+
+    r, on = go(lambda k: int(60 <= k < 63))        # settles: cancelled 5 quiet steps later
+    assert (r.confirmed, r.cancelled, on[0], on[-1]) == (-1, 1, 60, 66)
+    r, on = go(lambda k: int(k >= 60))             # never sure: ends after 25 steps and does not start again
+    assert (r.cancelled, on[0], on[-1]) == (1, 60, 84)
+    r, on = go(lambda k: 2 if k == 70 else int(60 <= k < 71))   # confirmed: lasts at least a second from its start
+    assert (r.confirmed, r.cancelled, on[-1]) == (70, 0, 109)
+    assert go(lambda k: k == 60, None)[1][-1] == 109            # without tentative, as before
